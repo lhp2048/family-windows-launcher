@@ -46,3 +46,12 @@ Desktop.ini
 
 # Nested repo metadata kept local only
 **/.git.nested.bak/
+
+# RapidJSON: only headers + license are tracked; ignore the rest of the upstream tree
+3rd-party/rapidjson/**
+!3rd-party/rapidjson/include/
+!3rd-party/rapidjson/include/**
+!3rd-party/rapidjson/license.txt
+!3rd-party/rapidjson/readme.md
+!3rd-party/rapidjson/readme.zh-cn.md
+
