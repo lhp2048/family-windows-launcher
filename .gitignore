@@ -1,0 +1,48 @@
+# Visual Studio / MSBuild
+.vs/
+*.user
+*.suo
+*.sdf
+*.opensdf
+*.VC.db
+*.VC.opendb
+ipch/
+[Dd]ebug/
+[Rr]elease/
+[Bb]in/
+[Oo]bj/
+x64/
+x86/
+build/
+*.obj
+*.pdb
+*.ilk
+*.exp
+*.lib
+*.dll
+*.exe
+*.log
+*.aps
+*.cachefile
+
+# Keep intentionally tracked third-party sources; ignore their build outs
+!3rd-party/**/*.lib
+3rd-party/**/[Dd]ebug/
+3rd-party/**/[Rr]elease/
+3rd-party/**/build/
+3rd-party/**/lib/
+3rd-party/**/.vs/
+
+# OS / editor
+Thumbs.db
+Desktop.ini
+.DS_Store
+*~
+*.swp
+
+# Local smoke / temp
+**/lunar_smoke.*
+**/lunar_out.txt
+
+# Nested repo metadata kept local only
+**/.git.nested.bak/
