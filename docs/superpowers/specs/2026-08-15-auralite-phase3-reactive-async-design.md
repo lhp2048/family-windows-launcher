@@ -16,7 +16,7 @@
 - **C++ 单向绑定 + UI 事件写回**（不做自动双向、不做 YAML 绑定表达式）。
 - 列表：**`Signal<std::vector<T>>` 整表替换**（不做细粒度 ObservableList diff；后续可再叠加）。
 - 消息循环：**一套**——`Application` 切到 `MessageLoopForUI`。
-- 实现语言：`auralite_ui` 已是 **C++20**；协程与 Signal 均在此标准上实现。老 `AuraLite.UI` / Shell 的 C++14 升级留给迁移窗口。
+- 实现语言：`auralite_ui` 已是 **C++20**；协程与 Signal 均在此标准上实现。老 `AuraLite.UILegacy` / Shell 的 C++14 升级留给迁移窗口。
 
 ## 2. 非目标
 
@@ -63,7 +63,7 @@ auralite::reactive          auralite::async              auralite::ui
 | `auralite::ui` 绑定层 | Signal → 控件属性；订阅托管 | `reactive` + 现有控件 |
 | `Application` | 创建并 `Run` `MessageLoopForUI`，替代裸 `GetMessage` | `message_framework` |
 
-**构建：** 阶段三仍并入 `auralite_ui`（`AuraLite::UINext`）对外一个库；头文件按命名空间分目录，便于日后拆库。
+**构建：** 阶段三仍并入 `auralite_ui`（`AuraLite::UI`）对外一个库；头文件按命名空间分目录，便于日后拆库。
 
 ### 4.1 数据流（单向 + 事件）
 

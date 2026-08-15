@@ -232,7 +232,7 @@ CMake:
 # and headers under auralite/reactive/
 
 add_executable(reactive_test examples/reactive_test/main.cpp)
-target_link_libraries(reactive_test PRIVATE AuraLite::UINext)
+target_link_libraries(reactive_test PRIVATE AuraLite::UI)
 # console subsystem
 ```
 
@@ -558,7 +558,7 @@ Note: re-assigning `item_count`/`item_text` every Observe is fine; ensure lambda
 
 **Files:**
 - Create: `examples/reactive_demo/main.cpp`
-- Modify: `CMakeLists.txt` (`WIN32` exe, link `AuraLite::UINext`)
+- Modify: `CMakeLists.txt` (`WIN32` exe, link `AuraLite::UI`)
 
 **Interfaces:**
 - Consumes: all prior tasks
