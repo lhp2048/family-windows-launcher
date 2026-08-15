@@ -839,6 +839,7 @@ void EnsureWindow(bool force_recreate) {
   }
 
   g_window = std::make_unique<auralite::ui::Window>();
+  g_window->set_quit_on_close(false);
   if (!g_window->Create(L"Family Shell Apps", kAppsW, kAppsH)) {
     g_window.reset();
     return;

@@ -90,6 +90,7 @@ void ShowSettingsWindow() {
   }
 
   auralite::ui::Window window;
+  window.set_quit_on_close(false);
   if (!window.Create(L"Family Shell", kSetW, kSetH)) {
     return;
   }

@@ -43,6 +43,7 @@ bool ShowPasswordPrompt(const wchar_t* title, std::wstring* out) {
 
   bool ok = false;
   auralite::ui::Window window;
+  window.set_quit_on_close(false);
   if (!window.Create(L"Family Shell", kPwdW, kPwdH)) {
     return false;
   }

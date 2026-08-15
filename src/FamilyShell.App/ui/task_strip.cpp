@@ -472,6 +472,7 @@ void ShowTaskStrip(int screen_w, int screen_h, int strip_h, const TaskStripCallb
   }
 
   g_strip_window = std::make_unique<auralite::ui::Window>();
+  g_strip_window->set_quit_on_close(false);
   if (!g_strip_window->Create(L"Family Shell Strip", screen_w, strip_h)) {
     g_strip_window.reset();
     return;
