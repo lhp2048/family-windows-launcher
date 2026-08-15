@@ -42,16 +42,16 @@
 
 ### Task 1: Alert / Password → auralite::ui
 
-- [ ] Port `alert_box` then `password_prompt` to `auralite::ui::Window`
-- [ ] Keep modal loop on same MessageLoop
-- [ ] Verify unlock/prompt paths
-- [ ] Commit
+- [x] Port `alert_box` then `password_prompt` to `auralite::ui::Window`
+- [x] Keep modal loop on same MessageLoop
+- [x] Verify unlock/prompt paths
+- [x] Commit
 
 ### Task 2: Settings window
 
-- [ ] Port settings form with Column + Bind*
-- [ ] Verify config read/write
-- [ ] Commit
+- [x] Port settings form with Column + Bind*
+- [x] Verify config read/write
+- [x] Commit
 
 ### Task 3: Apps window
 

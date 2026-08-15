@@ -1,18 +1,20 @@
 #include "ui/settings_window.h"
 
-#include <algorithm>
+#include <functional>
+#include <memory>
 #include <windows.h>
+#include <commctrl.h>
 
-#include "base/at_exit.h"
-#include "gfx/canvas.h"
-#include "gfx/color.h"
-#include "gfx/font.h"
-#include "gfx/rect.h"
+#include "auralite/async/awaiters.h"
+#include "auralite/ui/button.h"
+#include "auralite/ui/checkbox.h"
+#include "auralite/ui/column.h"
+#include "auralite/ui/label.h"
+#include "auralite/ui/row.h"
+#include "auralite/ui/window.h"
 #include "ui/modal_loop.h"
-#include "view_framework/app/event.h"
-#include "view_framework/app/keyboard_codes_win.h"
-#include "view_framework/view.h"
-#include "view_framework/widget/widget_win.h"
+
+#pragma comment(lib, "Comctl32.lib")
 
 namespace family_shell {
 namespace ui {
@@ -20,292 +22,58 @@ namespace {
 
 constexpr int kSetW = 480;
 constexpr int kSetH = 460;
-constexpr int kRowCount = 7;
-constexpr int kBtnCount = 5;
-
-enum {
-  kRowHideIcons = 0,
-  kRowTaskbarSys = 1,
-  kRowTaskbarCustom = 2,
-  kRowBlackWall = 3,
-  kRowNoCtx = 4,
-  kRowAutostart = 5,
-  kRowRestore = 6,
-  kBtnApply = 0,
-  kBtnRestoreDesk = 1,
-  kBtnAddShortcut = 2,
-  kBtnClose = 3,
-  kBtnExit = 4
-};
 
 SettingsWindowCallbacks g_cb = {};
 
-gfx::Font FontPx(const wchar_t* face, int px, int weight) {
-  if (px < 10) {
-    px = 10;
-  }
-  HFONT hf = CreateFontW(-px, 0, 0, 0, weight, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
-                         OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
-                         DEFAULT_PITCH | FF_SWISS, face);
-  if (!hf) {
-    return gfx::Font(face, (std::max)(10, px * 72 / 96));
-  }
-  gfx::Font font(hf);
-  DeleteObject(hf);
-  return font;
-}
-
-gfx::Rect RowRect(int row, int w) {
-  const int row_h = 38;
-  const int content_w = 400;
-  const int x0 = (w - content_w) / 2;
-  const int y0 = 58;
-  return gfx::Rect(x0, y0 + row * row_h, content_w, row_h - 4);
-}
-
-gfx::Rect BtnRect(int btn, int w, int h) {
-  // Wider buttons so labels like「添加快捷方式」fit with 13px text.
-  const int bw = 132;
-  const int bh = 32;
-  const int gap = 10;
-  const int row_gap = 10;
-  const int row = (btn >= 3) ? 1 : 0;
-  const int col = (btn >= 3) ? (btn - 3) : btn;
-  const int cols = (row == 0) ? 3 : 2;
-  const int total = bw * cols + gap * (cols - 1);
-  const int x0 = (w - total) / 2;
-  const int y_base = h - 18 - bh * 2 - row_gap;
-  return gfx::Rect(x0 + col * (bw + gap), y_base + row * (bh + row_gap), bw, bh);
-}
-
-bool RowChecked(const SettingsState& st, int row) {
-  switch (row) {
-    case kRowHideIcons:
-      return st.hide_icons;
-    case kRowTaskbarSys:
-      return !st.taskbar_custom;
-    case kRowTaskbarCustom:
-      return st.taskbar_custom;
-    case kRowBlackWall:
-      return st.black_wallpaper;
-    case kRowNoCtx:
-      return st.disable_desktop_context;
-    case kRowAutostart:
-      return st.autostart;
-    case kRowRestore:
-      return st.restore_on_exit;
-    default:
-      return false;
-  }
-}
-
-void ToggleRow(SettingsState* st, int row) {
-  switch (row) {
-    case kRowHideIcons:
-      st->hide_icons = !st->hide_icons;
-      break;
-    case kRowTaskbarSys:
-      st->taskbar_custom = false;
-      break;
-    case kRowTaskbarCustom:
-      st->taskbar_custom = true;
-      break;
-    case kRowBlackWall:
-      st->black_wallpaper = !st->black_wallpaper;
-      break;
-    case kRowNoCtx:
-      st->disable_desktop_context = !st->disable_desktop_context;
-      break;
-    case kRowAutostart:
-      st->autostart = !st->autostart;
-      break;
-    case kRowRestore:
-      st->restore_on_exit = !st->restore_on_exit;
-      break;
-    default:
-      break;
-  }
-}
-
-const wchar_t* RowLabel(int row) {
-  switch (row) {
-    case kRowHideIcons:
-      return L"隐藏桌面图标";
-    case kRowTaskbarSys:
-      return L"任务栏：系统";
-    case kRowTaskbarCustom:
-      return L"任务栏：自研";
-    case kRowBlackWall:
-      return L"黑色桌面背景";
-    case kRowNoCtx:
-      return L"禁用桌面右键菜单";
-    case kRowAutostart:
-      return L"开机自启动";
-    case kRowRestore:
-      return L"退出时恢复系统桌面";
-    default:
-      return L"";
-  }
-}
-
-const wchar_t* BtnLabel(int btn) {
-  switch (btn) {
-    case kBtnApply:
-      return L"应用";
-    case kBtnRestoreDesk:
-      return L"恢复桌面";
-    case kBtnAddShortcut:
-      return L"添加快捷方式";
-    case kBtnClose:
-      return L"关闭";
-    case kBtnExit:
-      return L"退出应用";
-    default:
-      return L"";
-  }
-}
-
-class SettingsView : public view::View {
- public:
-  explicit SettingsView(SettingsState* state)
-      : state_(state), hot_row_(-1), hot_btn_(-1) {
-    SetFocusable(true);
-  }
-
-  virtual void Paint(gfx::Canvas* canvas) {
-    const int w = width();
-    const int h = height();
-    const gfx::Font title_font = FontPx(L"Segoe UI", 18, FW_SEMIBOLD);
-    const gfx::Font row_font = FontPx(L"Segoe UI", 14, FW_NORMAL);
-    const gfx::Font btn_font = FontPx(L"Segoe UI", 13, FW_NORMAL);
-    const gfx::Font check_font = FontPx(L"Segoe UI", 12, FW_NORMAL);
-
-    canvas->FillRectInt(gfx::Color(14, 16, 20), 0, 0, w, h);
-    canvas->DrawStringInt(L"设置", title_font, gfx::Color(230, 236, 242), 0, 16, w, 28,
-                          gfx::Canvas::TEXT_ALIGN_CENTER);
-
-    for (int i = 0; i < kRowCount; ++i) {
-      const gfx::Rect row = RowRect(i, w);
-      if (hot_row_ == i) {
-        canvas->FillRectInt(gfx::Color(28, 34, 42), row.x(), row.y(), row.width(), row.height());
-      }
-      const bool on = RowChecked(*state_, i);
-      const int chip_h = row.height() - 14;
-      canvas->FillRectInt(on ? gfx::Color(36, 90, 140) : gfx::Color(40, 44, 52), row.x() + 8,
-                          row.y() + 7, 18, chip_h);
-      if (on) {
-        canvas->DrawStringInt(L"\x2713", check_font, gfx::Color(235, 240, 245), row.x() + 8,
-                              row.y() + 7, 18, chip_h, gfx::Canvas::TEXT_ALIGN_CENTER);
-      }
-      canvas->DrawStringInt(RowLabel(i), row_font, gfx::Color(210, 218, 226), row.x() + 36, row.y(),
-                            row.width() - 44, row.height(), gfx::Canvas::TEXT_ALIGN_LEFT);
-    }
-
-    for (int b = 0; b < kBtnCount; ++b) {
-      const gfx::Rect br = BtnRect(b, w, h);
-      gfx::Color fill(36, 40, 48);
-      if (b == kBtnApply) {
-        fill = (hot_btn_ == b) ? gfx::Color(48, 110, 170) : gfx::Color(36, 90, 140);
-      } else if (b == kBtnExit) {
-        fill = (hot_btn_ == b) ? gfx::Color(160, 60, 60) : gfx::Color(130, 48, 48);
-      } else if (hot_btn_ == b) {
-        fill = gfx::Color(50, 56, 66);
-      }
-      canvas->FillRectInt(fill, br.x(), br.y(), br.width(), br.height());
-      canvas->DrawStringInt(BtnLabel(b), btn_font, gfx::Color(235, 240, 245), br.x(), br.y(),
-                            br.width(), br.height(), gfx::Canvas::TEXT_ALIGN_CENTER);
-    }
-    canvas->FillRectInt(gfx::Color(92, 110, 136), 0, 0, w, 1);
-    canvas->FillRectInt(gfx::Color(92, 110, 136), 0, h - 1, w, 1);
-    canvas->FillRectInt(gfx::Color(92, 110, 136), 0, 0, 1, h);
-    canvas->FillRectInt(gfx::Color(92, 110, 136), w - 1, 0, 1, h);
-  }
-
-  virtual bool OnMousePressed(const view::MouseEvent& event) {
-    RequestFocus();
-    return event.IsLeftMouseButton();
-  }
-
-  virtual void OnMouseReleased(const view::MouseEvent& event, bool canceled) {
-    if (canceled || !event.IsLeftMouseButton()) {
-      return;
-    }
-    for (int i = 0; i < kRowCount; ++i) {
-      if (RowRect(i, width()).Contains(event.x(), event.y())) {
-        ToggleRow(state_, i);
-        SchedulePaint();
-        return;
-      }
-    }
-    for (int b = 0; b < kBtnCount; ++b) {
-      if (BtnRect(b, width(), height()).Contains(event.x(), event.y())) {
-        HandleButton(b);
-        return;
-      }
-    }
-  }
-
-  virtual void OnMouseMoved(const view::MouseEvent& event) {
-    int hot_row = -1;
-    int hot_btn = -1;
-    for (int i = 0; i < kRowCount; ++i) {
-      if (RowRect(i, width()).Contains(event.x(), event.y())) {
-        hot_row = i;
-        break;
-      }
-    }
-    for (int b = 0; b < kBtnCount; ++b) {
-      if (BtnRect(b, width(), height()).Contains(event.x(), event.y())) {
-        hot_btn = b;
-        break;
-      }
-    }
-    if (hot_row != hot_row_ || hot_btn != hot_btn_) {
-      hot_row_ = hot_row;
-      hot_btn_ = hot_btn;
-      SchedulePaint();
-    }
-  }
-
-  virtual bool OnKeyPressed(const view::KeyEvent& e) {
-    if (e.GetKeyCode() == view::VKEY_ESCAPE) {
-      Close();
-      return true;
-    }
-    return false;
-  }
-
- private:
-  void HandleButton(int btn) {
-    if (btn == kBtnApply) {
-      if (g_cb.on_apply) {
-        g_cb.on_apply(*state_);
-      }
-    } else if (btn == kBtnRestoreDesk) {
-      if (g_cb.on_restore_desktop) {
-        g_cb.on_restore_desktop();
-      }
-    } else if (btn == kBtnAddShortcut) {
-      if (g_cb.on_add_shortcut) {
-        g_cb.on_add_shortcut();
-      }
-    } else if (btn == kBtnClose) {
-      Close();
-    } else if (btn == kBtnExit) {
-      if (g_cb.on_exit_app) {
-        g_cb.on_exit_app();
-      }
-    }
-  }
-
-  void Close() {
+LRESULT CALLBACK DialogEscSubclass(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam,
+                                   UINT_PTR, DWORD_PTR) {
+  if (msg == WM_KEYDOWN && wparam == VK_ESCAPE) {
     QuitModalLoop();
+    return 0;
   }
+  return DefSubclassProc(hwnd, msg, wparam, lparam);
+}
 
-  SettingsState* state_;
-  int hot_row_;
-  int hot_btn_;
-};
+void StyleDialogWindow(HWND hwnd, int w, int h) {
+  if (!hwnd) {
+    return;
+  }
+  LONG style = GetWindowLongW(hwnd, GWL_STYLE);
+  style &= ~(WS_OVERLAPPEDWINDOW | WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX |
+             WS_MAXIMIZEBOX | WS_SYSMENU);
+  style |= WS_POPUP | WS_CLIPCHILDREN;
+  SetWindowLongW(hwnd, GWL_STYLE, style);
+  LONG ex = GetWindowLongW(hwnd, GWL_EXSTYLE);
+  ex |= WS_EX_TOOLWINDOW | WS_EX_TOPMOST;
+  SetWindowLongW(hwnd, GWL_EXSTYLE, ex);
+  const int x = (GetSystemMetrics(SM_CXSCREEN) - w) / 2;
+  const int y = (GetSystemMetrics(SM_CYSCREEN) - h) / 2;
+  SetWindowPos(hwnd, HWND_TOPMOST, x, y, w, h, SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+  SetWindowSubclass(hwnd, DialogEscSubclass, 1, 0);
+}
+
+auralite::ui::Checkbox* MakeToggle(const wchar_t* label, bool initial,
+                                   bool* target) {
+  auto* box = new auralite::ui::Checkbox();
+  box->text(label).font_size(14.f).checked(initial).on_changed(
+      [target](bool on) { *target = on; });
+  box->fill_width().fixed_height(34.f);
+  return box;
+}
+
+auralite::ui::Button* MakeButton(const wchar_t* label, float w, float h,
+                                 auralite::ColorF bg, auralite::ColorF hover,
+                                 auralite::ColorF pressed,
+                                 std::function<void()> on_click) {
+  auto* btn = new auralite::ui::Button();
+  btn->text(label)
+      .preferred_size(w, h)
+      .bg(bg)
+      .bg_hover(hover)
+      .bg_pressed(pressed)
+      .on_click(std::move(on_click));
+  return btn;
+}
 
 }  // namespace
 
@@ -314,29 +82,119 @@ void SetSettingsWindowCallbacks(const SettingsWindowCallbacks& cb) {
 }
 
 void ShowSettingsWindow() {
+  auralite::async::EnsureUiProxy();
+
   SettingsState state = {};
   if (g_cb.load_state) {
     g_cb.load_state(&state);
   }
 
-  view::WidgetWin* w = new view::WidgetWin();
-  w->set_window_style(WS_POPUP | WS_CLIPCHILDREN);
-  w->set_window_ex_style(WS_EX_TOOLWINDOW | WS_EX_TOPMOST);
-  w->set_delete_on_destroy(true);
-  const int x = (GetSystemMetrics(SM_CXSCREEN) - kSetW) / 2;
-  const int y = (GetSystemMetrics(SM_CYSCREEN) - kSetH) / 2;
-  w->Init(NULL, gfx::Rect(x, y, kSetW, kSetH));
-  SettingsView* view = new SettingsView(&state);
-  w->SetContentsView(view);
-  w->Show();
-  HWND hwnd = w->GetNativeView();
-  if (hwnd) {
-    SetForegroundWindow(hwnd);
-    SetFocus(hwnd);
+  auralite::ui::Window window;
+  if (!window.Create(L"Family Shell", kSetW, kSetH)) {
+    return;
   }
-  view->RequestFocus();
+  StyleDialogWindow(window.hwnd(), kSetW, kSetH);
+
+  auto root = std::make_unique<auralite::ui::Column>();
+  root->padding(24.f).spacing(10.f).fill_width().fill_height();
+
+  auto* title = new auralite::ui::Label();
+  title->text(L"设置")
+      .font_size(18.f)
+      .align(auralite::ui::TextAlign::Center)
+      .preferred_height(28.f)
+      .fill_width();
+  root->AddChild(std::unique_ptr<auralite::ui::Label>(title));
+
+  root->AddChild(std::unique_ptr<auralite::ui::Checkbox>(
+      MakeToggle(L"隐藏桌面图标", state.hide_icons, &state.hide_icons)));
+  root->AddChild(std::unique_ptr<auralite::ui::Checkbox>(
+      MakeToggle(L"黑色桌面背景", state.black_wallpaper, &state.black_wallpaper)));
+  root->AddChild(std::unique_ptr<auralite::ui::Checkbox>(MakeToggle(
+      L"禁用桌面右键菜单", state.disable_desktop_context,
+      &state.disable_desktop_context)));
+  root->AddChild(std::unique_ptr<auralite::ui::Checkbox>(
+      MakeToggle(L"开机自启动", state.autostart, &state.autostart)));
+  root->AddChild(std::unique_ptr<auralite::ui::Checkbox>(
+      MakeToggle(L"退出时恢复系统桌面", state.restore_on_exit, &state.restore_on_exit)));
+
+  auto* task_sys = new auralite::ui::Checkbox();
+  auto* task_custom = new auralite::ui::Checkbox();
+  task_sys->text(L"任务栏：系统").font_size(14.f).checked(!state.taskbar_custom);
+  task_sys->fill_width().fixed_height(34.f);
+  task_custom->text(L"任务栏：自研").font_size(14.f).checked(state.taskbar_custom);
+  task_custom->fill_width().fixed_height(34.f);
+  task_sys->on_changed([&state, task_sys, task_custom](bool on) {
+    if (on) {
+      state.taskbar_custom = false;
+      task_custom->checked(false);
+    } else if (!state.taskbar_custom) {
+      task_sys->checked(true);
+    }
+  });
+  task_custom->on_changed([&state, task_sys, task_custom](bool on) {
+    if (on) {
+      state.taskbar_custom = true;
+      task_sys->checked(false);
+    } else if (state.taskbar_custom) {
+      task_custom->checked(true);
+    }
+  });
+  root->AddChild(std::unique_ptr<auralite::ui::Checkbox>(task_sys));
+  root->AddChild(std::unique_ptr<auralite::ui::Checkbox>(task_custom));
+
+  const auralite::ColorF accent = auralite::ColorF::FromRgb(36, 90, 140);
+  const auralite::ColorF accent_h = auralite::ColorF::FromRgb(48, 110, 170);
+  const auralite::ColorF accent_p = auralite::ColorF::FromRgb(28, 70, 120);
+  const auralite::ColorF muted = auralite::ColorF::FromRgb(36, 40, 48);
+  const auralite::ColorF muted_h = auralite::ColorF::FromRgb(50, 56, 66);
+  const auralite::ColorF muted_p = auralite::ColorF::FromRgb(28, 32, 38);
+  const auralite::ColorF danger = auralite::ColorF::FromRgb(130, 48, 48);
+  const auralite::ColorF danger_h = auralite::ColorF::FromRgb(160, 60, 60);
+  const auralite::ColorF danger_p = auralite::ColorF::FromRgb(100, 36, 36);
+
+  auto* row1 = new auralite::ui::Row();
+  row1->spacing(10.f).main_align(auralite::ui::Align::Center).fill_width().fixed_height(36.f);
+  row1->AddChild(std::unique_ptr<auralite::ui::Button>(MakeButton(
+      L"应用", 132.f, 32.f, accent, accent_h, accent_p, [&state] {
+        if (g_cb.on_apply) {
+          g_cb.on_apply(state);
+        }
+      })));
+  row1->AddChild(std::unique_ptr<auralite::ui::Button>(MakeButton(
+      L"恢复桌面", 132.f, 32.f, muted, muted_h, muted_p, [] {
+        if (g_cb.on_restore_desktop) {
+          g_cb.on_restore_desktop();
+        }
+      })));
+  row1->AddChild(std::unique_ptr<auralite::ui::Button>(MakeButton(
+      L"添加快捷方式", 132.f, 32.f, muted, muted_h, muted_p, [] {
+        if (g_cb.on_add_shortcut) {
+          g_cb.on_add_shortcut();
+        }
+      })));
+  root->AddChild(std::unique_ptr<auralite::ui::Row>(row1));
+
+  auto* row2 = new auralite::ui::Row();
+  row2->spacing(10.f).main_align(auralite::ui::Align::Center).fill_width().fixed_height(36.f);
+  row2->AddChild(std::unique_ptr<auralite::ui::Button>(MakeButton(
+      L"关闭", 132.f, 32.f, muted, muted_h, muted_p, [] { QuitModalLoop(); })));
+  row2->AddChild(std::unique_ptr<auralite::ui::Button>(MakeButton(
+      L"退出应用", 132.f, 32.f, danger, danger_h, danger_p, [] {
+        if (g_cb.on_exit_app) {
+          g_cb.on_exit_app();
+        }
+      })));
+  root->AddChild(std::unique_ptr<auralite::ui::Row>(row2));
+
+  window.SetRoot(std::move(root));
+
+  ShowWindow(window.hwnd(), SW_SHOWNORMAL);
+  SetForegroundWindow(window.hwnd());
+  SetFocus(window.hwnd());
   RunModalLoop();
-  w->CloseNow();
+  RemoveWindowSubclass(window.hwnd(), DialogEscSubclass, 1);
+
   if (g_cb.on_closed) {
     g_cb.on_closed();
   }
