@@ -241,6 +241,8 @@ class AppsPanel : public auralite::ui::Node {
 
   void ResetInteraction() {
     hover_ = -1;
+    hot_tab_ = -1;
+    hot_load_ = false;
     selected_ = -1;
     scroll_y_ = 0;
     scroll_drag_ = false;
@@ -417,15 +419,21 @@ class AppsPanel : public auralite::ui::Node {
       return;
     }
     const int hot = HitItem(event.x, event.y);
-    if (hot != hover_) {
+    const int tab = HitTab(event.x, event.y);
+    const bool load = HitLoad(event.x, event.y);
+    if (hot != hover_ || tab != hot_tab_ || load != hot_load_) {
       hover_ = hot;
+      hot_tab_ = tab;
+      hot_load_ = load;
       RequestRepaint();
     }
   }
 
   void OnMouseLeave(const auralite::ui::MouseEvent&) override {
-    if (hover_ != -1) {
+    if (hover_ != -1 || hot_tab_ != -1 || hot_load_) {
       hover_ = -1;
+      hot_tab_ = -1;
+      hot_load_ = false;
       RequestRepaint();
     }
   }
@@ -610,6 +618,18 @@ class AppsPanel : public auralite::ui::Node {
     return -1;
   }
 
+  int HitTab(float x, float y) const {
+    for (int t = 0; t < 2; ++t) {
+      auralite::RectF tab = TabRect(t);
+      tab.x += bounds_.x;
+      tab.y += bounds_.y;
+      if (Contains(tab, x, y)) {
+        return t;
+      }
+    }
+    return -1;
+  }
+
   bool HitLoad(float x, float y) const {
     const int tab = g_cb.get_tab ? g_cb.get_tab() : kAppsTabFav;
     if (tab != kAppsTabAll || (g_cb.is_loading && g_cb.is_loading())) {
@@ -731,11 +751,18 @@ class AppsPanel : public auralite::ui::Node {
       r.x += bounds_.x;
       r.y += bounds_.y;
       const bool on = (tab == t);
-      canvas.FillRect(r, on ? auralite::ColorF::FromRgb(36, 90, 140)
-                            : auralite::ColorF::FromRgb(28, 32, 38));
+      const bool hot = (hot_tab_ == t);
+      auralite::ColorF fill = auralite::ColorF::FromRgb(28, 32, 38);
+      if (on) {
+        fill = hot ? auralite::ColorF::FromRgb(48, 110, 170)
+                   : auralite::ColorF::FromRgb(36, 90, 140);
+      } else if (hot) {
+        fill = auralite::ColorF::FromRgb(50, 56, 66);
+      }
+      canvas.FillRect(r, fill);
       canvas.DrawText(labels[t], r,
-                      on ? auralite::ColorF::FromRgb(235, 240, 245)
-                         : auralite::ColorF::FromRgb(150, 158, 168),
+                      on || hot ? auralite::ColorF::FromRgb(235, 240, 245)
+                                : auralite::ColorF::FromRgb(150, 158, 168),
                       13.f, L"Segoe UI", auralite::TextHAlign::Center);
     }
     if (tab == kAppsTabAll) {
@@ -743,8 +770,13 @@ class AppsPanel : public auralite::ui::Node {
       load.x += bounds_.x;
       load.y += bounds_.y;
       const bool loading = g_cb.is_loading && g_cb.is_loading();
-      canvas.FillRect(load, loading ? auralite::ColorF::FromRgb(40, 44, 52)
-                                    : auralite::ColorF::FromRgb(36, 90, 140));
+      auralite::ColorF fill = auralite::ColorF::FromRgb(36, 90, 140);
+      if (loading) {
+        fill = auralite::ColorF::FromRgb(40, 44, 52);
+      } else if (hot_load_) {
+        fill = auralite::ColorF::FromRgb(48, 110, 170);
+      }
+      canvas.FillRect(load, fill);
       canvas.DrawText(L"加载", load,
                       loading ? auralite::ColorF::FromRgb(140, 148, 156)
                               : auralite::ColorF::FromRgb(230, 236, 242),
@@ -812,6 +844,8 @@ class AppsPanel : public auralite::ui::Node {
 
   int scroll_y_ = 0;
   int hover_ = -1;
+  int hot_tab_ = -1;
+  bool hot_load_ = false;
   int selected_ = -1;
   bool scroll_drag_ = false;
   int scroll_drag_from_y_ = 0;
