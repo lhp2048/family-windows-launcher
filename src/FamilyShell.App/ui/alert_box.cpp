@@ -1,17 +1,15 @@
 #include "ui/alert_box.h"
 
+#include <memory>
 #include <string>
 
-#include "base/at_exit.h"
-#include "gfx/canvas.h"
-#include "gfx/color.h"
-#include "gfx/font.h"
-#include "gfx/rect.h"
+#include "auralite/async/awaiters.h"
+#include "auralite/ui/button.h"
+#include "auralite/ui/column.h"
+#include "auralite/ui/label.h"
+#include "auralite/ui/row.h"
+#include "auralite/ui/window.h"
 #include "ui/modal_loop.h"
-#include "view_framework/app/event.h"
-#include "view_framework/app/keyboard_codes_win.h"
-#include "view_framework/view.h"
-#include "view_framework/widget/widget_win.h"
 
 namespace family_shell {
 namespace ui {
@@ -20,162 +18,104 @@ namespace {
 constexpr int kAlertW = 360;
 constexpr int kAlertH = 220;
 
-gfx::Rect OkRect(int w, int h, bool has_cancel) {
-  const int bw = 100;
-  const int bh = 34;
-  const int gap = 14;
-  const int y = h - 56;
-  if (!has_cancel) {
-    return gfx::Rect((w - bw) / 2, y, bw, bh);
+void StyleDialogWindow(HWND hwnd, int w, int h) {
+  if (!hwnd) {
+    return;
   }
-  const int total = bw * 2 + gap;
-  const int x0 = (w - total) / 2;
-  return gfx::Rect(x0, y, bw, bh);
+  LONG style = GetWindowLongW(hwnd, GWL_STYLE);
+  style &= ~(WS_OVERLAPPEDWINDOW | WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX |
+             WS_MAXIMIZEBOX | WS_SYSMENU);
+  style |= WS_POPUP | WS_CLIPCHILDREN;
+  SetWindowLongW(hwnd, GWL_STYLE, style);
+  LONG ex = GetWindowLongW(hwnd, GWL_EXSTYLE);
+  ex |= WS_EX_TOOLWINDOW | WS_EX_TOPMOST;
+  SetWindowLongW(hwnd, GWL_EXSTYLE, ex);
+  const int x = (GetSystemMetrics(SM_CXSCREEN) - w) / 2;
+  const int y = (GetSystemMetrics(SM_CYSCREEN) - h) / 2;
+  SetWindowPos(hwnd, HWND_TOPMOST, x, y, w, h, SWP_FRAMECHANGED | SWP_SHOWWINDOW);
 }
-
-gfx::Rect CancelRect(int w, int h) {
-  const int bw = 100;
-  const int bh = 34;
-  const int gap = 14;
-  const int total = bw * 2 + gap;
-  const int x0 = (w - total) / 2;
-  return gfx::Rect(x0 + bw + gap, h - 56, bw, bh);
-}
-
-class AlertView : public view::View {
- public:
-  AlertView(const std::wstring& text, UINT type, int* result)
-      : text_(text), type_(type), result_(result), hot_(-1) {
-    has_cancel_ = ((type & MB_TYPEMASK) == MB_OKCANCEL) || ((type & MB_TYPEMASK) == MB_YESNO);
-    SetFocusable(true);
-  }
-
-  virtual void Paint(gfx::Canvas* canvas) {
-    const int w = width();
-    const int h = height();
-    canvas->FillRectInt(gfx::Color(14, 16, 20), 0, 0, w, h);
-
-    gfx::Color accent(70, 140, 220);
-    const wchar_t* mark = L"i";
-    if (type_ & MB_ICONERROR) {
-      accent = gfx::Color(200, 80, 80);
-      mark = L"!";
-    } else if (type_ & MB_ICONWARNING) {
-      accent = gfx::Color(210, 160, 60);
-      mark = L"!";
-    }
-    const int bx = (w - 36) / 2;
-    canvas->FillRectInt(accent, bx, 28, 36, 36);
-    gfx::Font ui(L"Segoe UI", 16);
-    canvas->DrawStringInt(mark, ui, gfx::Color(255, 255, 255), bx, 28, 36, 36,
-                          gfx::Canvas::TEXT_ALIGN_CENTER);
-    canvas->DrawStringInt(text_, gfx::Font(L"Segoe UI", 13), gfx::Color(220, 228, 236), 36, 80,
-                          w - 72, h - 160, gfx::Canvas::TEXT_ALIGN_CENTER);
-
-    const gfx::Rect ok = OkRect(w, h, has_cancel_);
-    canvas->FillRectInt(hot_ == 0 ? gfx::Color(48, 110, 170) : gfx::Color(36, 90, 140), ok.x(),
-                        ok.y(), ok.width(), ok.height());
-    canvas->DrawStringInt(L"确定", gfx::Font(L"Segoe UI", 13), gfx::Color(235, 240, 245), ok.x(),
-                          ok.y(), ok.width(), ok.height(), gfx::Canvas::TEXT_ALIGN_CENTER);
-    if (has_cancel_) {
-      const gfx::Rect cancel = CancelRect(w, h);
-      canvas->FillRectInt(hot_ == 1 ? gfx::Color(50, 56, 66) : gfx::Color(36, 40, 48), cancel.x(),
-                          cancel.y(), cancel.width(), cancel.height());
-      canvas->DrawStringInt(L"取消", gfx::Font(L"Segoe UI", 13), gfx::Color(235, 240, 245),
-                            cancel.x(), cancel.y(), cancel.width(), cancel.height(),
-                            gfx::Canvas::TEXT_ALIGN_CENTER);
-    }
-    canvas->FillRectInt(gfx::Color(92, 110, 136), 0, 0, w, 1);
-    canvas->FillRectInt(gfx::Color(92, 110, 136), 0, h - 1, w, 1);
-    canvas->FillRectInt(gfx::Color(92, 110, 136), 0, 0, 1, h);
-    canvas->FillRectInt(gfx::Color(92, 110, 136), w - 1, 0, 1, h);
-  }
-
-  virtual bool OnMousePressed(const view::MouseEvent& event) {
-    RequestFocus();
-    return event.IsLeftMouseButton();
-  }
-
-  virtual void OnMouseReleased(const view::MouseEvent& event, bool canceled) {
-    if (canceled || !event.IsLeftMouseButton()) {
-      return;
-    }
-    const gfx::Rect ok = OkRect(width(), height(), has_cancel_);
-    if (ok.Contains(event.x(), event.y())) {
-      Finish(IDOK);
-      return;
-    }
-    if (has_cancel_) {
-      const gfx::Rect cancel = CancelRect(width(), height());
-      if (cancel.Contains(event.x(), event.y())) {
-        Finish(IDCANCEL);
-      }
-    }
-  }
-
-  virtual void OnMouseMoved(const view::MouseEvent& event) {
-    int hot = -1;
-    if (OkRect(width(), height(), has_cancel_).Contains(event.x(), event.y())) {
-      hot = 0;
-    } else if (has_cancel_ &&
-               CancelRect(width(), height()).Contains(event.x(), event.y())) {
-      hot = 1;
-    }
-    if (hot != hot_) {
-      hot_ = hot;
-      SchedulePaint();
-    }
-  }
-
-  virtual bool OnKeyPressed(const view::KeyEvent& e) {
-    if (e.GetKeyCode() == view::VKEY_ESCAPE) {
-      Finish(has_cancel_ ? IDCANCEL : IDOK);
-      return true;
-    }
-    if (e.GetKeyCode() == view::VKEY_RETURN) {
-      Finish(IDOK);
-      return true;
-    }
-    return false;
-  }
-
- private:
-  void Finish(int code) {
-    if (result_) {
-      *result_ = code;
-    }
-    QuitModalLoop();
-  }
-
-  std::wstring text_;
-  UINT type_;
-  int* result_;
-  bool has_cancel_;
-  int hot_;
-};
 
 }  // namespace
 
 int ShowAlertBox(const wchar_t* text, UINT type) {
+  auralite::async::EnsureUiProxy();
+
   int result = IDCANCEL;
-  view::WidgetWin* w = new view::WidgetWin();
-  w->set_window_style(WS_POPUP | WS_CLIPCHILDREN);
-  w->set_window_ex_style(WS_EX_TOOLWINDOW | WS_EX_TOPMOST);
-  w->set_delete_on_destroy(true);
-  const int x = (GetSystemMetrics(SM_CXSCREEN) - kAlertW) / 2;
-  const int y = (GetSystemMetrics(SM_CYSCREEN) - kAlertH) / 2;
-  w->Init(NULL, gfx::Rect(x, y, kAlertW, kAlertH));
-  AlertView* view = new AlertView(text ? text : L"", type, &result);
-  w->SetContentsView(view);
-  w->Show();
-  HWND hwnd = w->GetNativeView();
-  if (hwnd) {
-    SetForegroundWindow(hwnd);
-    SetFocus(hwnd);
+  const bool has_cancel =
+      ((type & MB_TYPEMASK) == MB_OKCANCEL) || ((type & MB_TYPEMASK) == MB_YESNO);
+
+  auralite::ui::Window window;
+  if (!window.Create(L"Family Shell", kAlertW, kAlertH)) {
+    return IDCANCEL;
   }
-  view->RequestFocus();
+  StyleDialogWindow(window.hwnd(), kAlertW, kAlertH);
+
+  auto root = std::make_unique<auralite::ui::Column>();
+  root->padding(24.f).spacing(16.f).fill_width().fill_height();
+
+  auralite::ColorF accent = auralite::ColorF::FromRgb(70, 140, 220);
+  const wchar_t* mark = L"i";
+  if (type & MB_ICONERROR) {
+    accent = auralite::ColorF::FromRgb(200, 80, 80);
+    mark = L"!";
+  } else if (type & MB_ICONWARNING) {
+    accent = auralite::ColorF::FromRgb(210, 160, 60);
+    mark = L"!";
+  }
+
+  auto* badge = new auralite::ui::Label();
+  badge->text(mark)
+      .font_size(18.f)
+      .color(accent)
+      .align(auralite::ui::TextAlign::Center)
+      .preferred_height(36.f)
+      .fill_width();
+  root->AddChild(std::unique_ptr<auralite::ui::Label>(badge));
+
+  auto* body = new auralite::ui::Label();
+  body->text(text ? text : L"")
+      .font_size(13.f)
+      .align(auralite::ui::TextAlign::Center)
+      .fixed_height(72.f)
+      .fill_width();
+  root->AddChild(std::unique_ptr<auralite::ui::Label>(body));
+
+  auto* row = new auralite::ui::Row();
+  row->spacing(14.f).main_align(auralite::ui::Align::Center).fill_width().fixed_height(40.f);
+
+  auto* ok = new auralite::ui::Button();
+  ok->text(L"确定")
+      .preferred_size(100.f, 34.f)
+      .bg(auralite::ColorF::FromRgb(36, 90, 140))
+      .bg_hover(auralite::ColorF::FromRgb(48, 110, 170))
+      .bg_pressed(auralite::ColorF::FromRgb(28, 70, 120))
+      .on_click([&] {
+        result = IDOK;
+        QuitModalLoop();
+      });
+  row->AddChild(std::unique_ptr<auralite::ui::Button>(ok));
+
+  if (has_cancel) {
+    auto* cancel = new auralite::ui::Button();
+    cancel->text(L"取消")
+        .preferred_size(100.f, 34.f)
+        .bg(auralite::ColorF::FromRgb(36, 40, 48))
+        .bg_hover(auralite::ColorF::FromRgb(50, 56, 66))
+        .bg_pressed(auralite::ColorF::FromRgb(28, 32, 38))
+        .on_click([&] {
+          result = IDCANCEL;
+          QuitModalLoop();
+        });
+    row->AddChild(std::unique_ptr<auralite::ui::Button>(cancel));
+  }
+
+  root->AddChild(std::unique_ptr<auralite::ui::Row>(row));
+  window.SetRoot(std::move(root));
+  window.SetFocusNode(ok);
+
+  ShowWindow(window.hwnd(), SW_SHOWNORMAL);
+  SetForegroundWindow(window.hwnd());
   RunModalLoop();
-  w->CloseNow();
   return result;
 }
 
