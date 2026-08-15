@@ -1,7 +1,7 @@
 # AuraLite 阶段三设计：异步与响应式
 
 **Date:** 2026-08-15  
-**Status:** Approved for planning  
+**Status:** Implemented — 2026-08-15（AuraLite `master` 已提交：reactive / async / Bind* / demos）  
 **Branch:** `master`（AuraLite）；文档落在 `family_win_desktop/docs/superpowers/specs/`  
 **Depends on:** 阶段二 `auralite::ui`（声明式控件树 + Theme）已完成  
 **Follows:** 用户确认「阶段三完成后再一次重构 Family Shell」
