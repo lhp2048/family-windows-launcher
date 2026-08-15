@@ -55,9 +55,9 @@
 
 ### Task 3: Apps window
 
-- [ ] Port apps list (VirtualList/ItemList); preserve deferred show, auto-hide grace, icon bitmap cache behavior
-- [ ] Verify open/launch/keyboard/scroll
-- [ ] Commit
+- [x] Port apps list (VirtualList/ItemList); preserve deferred show, auto-hide grace, icon bitmap cache behavior
+- [x] Verify open/launch/keyboard/scroll
+- [x] Commit
 
 ### Task 4: Task strip
 
