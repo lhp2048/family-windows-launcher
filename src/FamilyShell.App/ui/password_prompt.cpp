@@ -33,7 +33,26 @@ void StyleDialogWindow(HWND hwnd, int w, int h) {
   SetWindowLongW(hwnd, GWL_EXSTYLE, ex);
   const int x = (GetSystemMetrics(SM_CXSCREEN) - w) / 2;
   const int y = (GetSystemMetrics(SM_CYSCREEN) - h) / 2;
-  SetWindowPos(hwnd, HWND_TOPMOST, x, y, w, h, SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+  SetWindowPos(hwnd, HWND_TOPMOST, x, y, w, h, SWP_FRAMECHANGED | SWP_NOACTIVATE);
+}
+
+void ActivateDialogHwnd(HWND hwnd) {
+  if (!hwnd) {
+    return;
+  }
+  ShowWindow(hwnd, SW_SHOWNORMAL);
+  HWND fg = GetForegroundWindow();
+  DWORD fg_tid = fg ? GetWindowThreadProcessId(fg, nullptr) : 0;
+  const DWORD cur_tid = GetCurrentThreadId();
+  const bool attached =
+      (fg_tid != 0 && fg_tid != cur_tid) && AttachThreadInput(cur_tid, fg_tid, TRUE);
+  BringWindowToTop(hwnd);
+  SetForegroundWindow(hwnd);
+  SetActiveWindow(hwnd);
+  SetFocus(hwnd);
+  if (attached) {
+    AttachThreadInput(cur_tid, fg_tid, FALSE);
+  }
 }
 
 }  // namespace
@@ -81,6 +100,8 @@ bool ShowPasswordPrompt(const wchar_t* title, std::wstring* out) {
   };
   field->on_submit(finish_ok);
 
+  const auralite::ColorF label = auralite::ColorF::FromRgb(235, 240, 245);
+
   auto* row = new auralite::ui::Row();
   row->spacing(14.f).main_align(auralite::ui::Align::Center).fill_width().fixed_height(40.f);
 
@@ -90,6 +111,7 @@ bool ShowPasswordPrompt(const wchar_t* title, std::wstring* out) {
       .bg(auralite::ColorF::FromRgb(36, 90, 140))
       .bg_hover(auralite::ColorF::FromRgb(48, 110, 170))
       .bg_pressed(auralite::ColorF::FromRgb(28, 70, 120))
+      .text_color(label)
       .on_click(finish_ok);
   row->AddChild(std::unique_ptr<auralite::ui::Button>(ok_btn));
 
@@ -99,15 +121,17 @@ bool ShowPasswordPrompt(const wchar_t* title, std::wstring* out) {
       .bg(auralite::ColorF::FromRgb(36, 40, 48))
       .bg_hover(auralite::ColorF::FromRgb(50, 56, 66))
       .bg_pressed(auralite::ColorF::FromRgb(28, 32, 38))
+      .text_color(label)
       .on_click(finish_cancel);
   row->AddChild(std::unique_ptr<auralite::ui::Button>(cancel_btn));
 
   root->AddChild(std::unique_ptr<auralite::ui::Row>(row));
   window.SetRoot(std::move(root));
+
+  ActivateDialogHwnd(window.hwnd());
+  // Focus after HWND is visible/active so WM_CHAR reaches this window.
   window.SetFocusNode(field);
 
-  ShowWindow(window.hwnd(), SW_SHOWNORMAL);
-  SetForegroundWindow(window.hwnd());
   RunModalLoop();
   return ok;
 }

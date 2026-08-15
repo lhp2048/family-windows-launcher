@@ -48,8 +48,27 @@ void StyleDialogWindow(HWND hwnd, int w, int h) {
   SetWindowLongW(hwnd, GWL_EXSTYLE, ex);
   const int x = (GetSystemMetrics(SM_CXSCREEN) - w) / 2;
   const int y = (GetSystemMetrics(SM_CYSCREEN) - h) / 2;
-  SetWindowPos(hwnd, HWND_TOPMOST, x, y, w, h, SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+  SetWindowPos(hwnd, HWND_TOPMOST, x, y, w, h, SWP_FRAMECHANGED | SWP_NOACTIVATE);
   SetWindowSubclass(hwnd, DialogEscSubclass, 1, 0);
+}
+
+void ActivateDialogHwnd(HWND hwnd) {
+  if (!hwnd) {
+    return;
+  }
+  ShowWindow(hwnd, SW_SHOWNORMAL);
+  HWND fg = GetForegroundWindow();
+  DWORD fg_tid = fg ? GetWindowThreadProcessId(fg, nullptr) : 0;
+  const DWORD cur_tid = GetCurrentThreadId();
+  const bool attached =
+      (fg_tid != 0 && fg_tid != cur_tid) && AttachThreadInput(cur_tid, fg_tid, TRUE);
+  BringWindowToTop(hwnd);
+  SetForegroundWindow(hwnd);
+  SetActiveWindow(hwnd);
+  SetFocus(hwnd);
+  if (attached) {
+    AttachThreadInput(cur_tid, fg_tid, FALSE);
+  }
 }
 
 auralite::ui::Checkbox* MakeToggle(const wchar_t* label, bool initial,
@@ -71,6 +90,7 @@ auralite::ui::Button* MakeButton(const wchar_t* label, float w, float h,
       .bg(bg)
       .bg_hover(hover)
       .bg_pressed(pressed)
+      .text_color(auralite::ColorF::FromRgb(235, 240, 245))
       .on_click(std::move(on_click));
   return btn;
 }
@@ -190,9 +210,7 @@ void ShowSettingsWindow() {
 
   window.SetRoot(std::move(root));
 
-  ShowWindow(window.hwnd(), SW_SHOWNORMAL);
-  SetForegroundWindow(window.hwnd());
-  SetFocus(window.hwnd());
+  ActivateDialogHwnd(window.hwnd());
   RunModalLoop();
   RemoveWindowSubclass(window.hwnd(), DialogEscSubclass, 1);
 
