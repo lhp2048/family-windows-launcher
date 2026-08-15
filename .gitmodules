@@ -1,4 +1,4 @@
 [submodule "3rd-party/AuraLite"]
 	path = 3rd-party/AuraLite
 	url = https://github.com/lhp2048/AuraLite.git
-	branch = 2.x
+	branch = master

@@ -47,15 +47,15 @@
       <!-- No WIN32_LEAN_AND_MEAN: AuraLite needs fuller Win32 headers. ConformanceMode off to match AuraLite. -->
       <PreprocessorDefinitions>NOMINMAX;WINVER=0x0601;_WIN32_WINNT=0x0601;AURALITE_STATIC;_DEBUG;_WINDOWS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>false</ConformanceMode>
-      <!-- MSVC 无 /std:c++11；源码按 C++11 编写，工具集用 c++14 模式 -->
-      <LanguageStandard>stdcpp14</LanguageStandard>
+      <!-- Dual-stack migration: C++20 for auralite::ui; Views (UILegacy) still compiles. -->
+      <LanguageStandard>stdcpp20</LanguageStandard>
       <AdditionalIncludeDirectories>$(ProjectDir);$(FamilyShellSrcRoot)FamilyShell.Core\include;$(AuraLiteRoot);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <AdditionalOptions>/utf-8 /wd4828 %(AdditionalOptions)</AdditionalOptions>
       <RuntimeLibrary>MultiThreadedDebugDLL</RuntimeLibrary>
     </ClCompile>
     <Link>
       <SubSystem>Windows</SubSystem>
-      <AdditionalDependencies>FamilyShell.Core.lib;AuraLite.UI.lib;AuraLite.Base.lib;bcrypt.lib;shell32.lib;comdlg32.lib;gdi32.lib;user32.lib;advapi32.lib;gdiplus.lib;msimg32.lib;comctl32.lib;ole32.lib;oleaut32.lib;uuid.lib;shlwapi.lib;imm32.lib;dwmapi.lib;uxtheme.lib;oleacc.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>FamilyShell.Core.lib;AuraLite.UI.lib;AuraLite.UILegacy.lib;AuraLite.Base.lib;auralite_d2d.lib;yaml-cppd.lib;d2d1.lib;dwrite.lib;windowscodecs.lib;bcrypt.lib;shell32.lib;comdlg32.lib;gdi32.lib;user32.lib;advapi32.lib;gdiplus.lib;msimg32.lib;comctl32.lib;ole32.lib;oleaut32.lib;uuid.lib;shlwapi.lib;imm32.lib;dwmapi.lib;uxtheme.lib;oleacc.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <AdditionalLibraryDirectories>$(FamilyShellSrcRoot)build\$(Configuration);$(AuraLiteRoot)lib\$(Platform)\$(Configuration);%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
     </Link>
   </ItemDefinitionGroup>
@@ -67,7 +67,7 @@
       <SDLCheck>true</SDLCheck>
       <PreprocessorDefinitions>NOMINMAX;WINVER=0x0601;_WIN32_WINNT=0x0601;AURALITE_STATIC;NDEBUG;_WINDOWS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>false</ConformanceMode>
-      <LanguageStandard>stdcpp14</LanguageStandard>
+      <LanguageStandard>stdcpp20</LanguageStandard>
       <AdditionalIncludeDirectories>$(ProjectDir);$(FamilyShellSrcRoot)FamilyShell.Core\include;$(AuraLiteRoot);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <AdditionalOptions>/utf-8 /wd4828 %(AdditionalOptions)</AdditionalOptions>
       <RuntimeLibrary>MultiThreadedDLL</RuntimeLibrary>
@@ -76,7 +76,7 @@
       <SubSystem>Windows</SubSystem>
       <EnableCOMDATFolding>true</EnableCOMDATFolding>
       <OptimizeReferences>true</OptimizeReferences>
-      <AdditionalDependencies>FamilyShell.Core.lib;AuraLite.UI.lib;AuraLite.Base.lib;bcrypt.lib;shell32.lib;comdlg32.lib;gdi32.lib;user32.lib;advapi32.lib;gdiplus.lib;msimg32.lib;comctl32.lib;ole32.lib;oleaut32.lib;uuid.lib;shlwapi.lib;imm32.lib;dwmapi.lib;uxtheme.lib;oleacc.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>FamilyShell.Core.lib;AuraLite.UI.lib;AuraLite.UILegacy.lib;AuraLite.Base.lib;auralite_d2d.lib;yaml-cpp.lib;d2d1.lib;dwrite.lib;windowscodecs.lib;bcrypt.lib;shell32.lib;comdlg32.lib;gdi32.lib;user32.lib;advapi32.lib;gdiplus.lib;msimg32.lib;comctl32.lib;ole32.lib;oleaut32.lib;uuid.lib;shlwapi.lib;imm32.lib;dwmapi.lib;uxtheme.lib;oleacc.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <AdditionalLibraryDirectories>$(FamilyShellSrcRoot)build\$(Configuration);$(AuraLiteRoot)lib\$(Platform)\$(Configuration);%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
     </Link>
   </ItemDefinitionGroup>
@@ -89,6 +89,7 @@
     <ClCompile Include="ui\alert_box.cpp" />
     <ClCompile Include="ui\password_prompt.cpp" />
     <ClCompile Include="ui\settings_window.cpp" />
+    <ClCompile Include="ui\auralite_smoke.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\FamilyShell.Core\FamilyShell.Core.vcxproj">

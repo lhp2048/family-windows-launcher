@@ -20,6 +20,7 @@
 #include "ui/password_prompt.h"
 #include "ui/settings_window.h"
 #include "ui/modal_loop.h"
+#include "ui/auralite_smoke.h"
 #include "view_framework/focus/accelerator_handler.h"
 #include "message_framework/message_loop.h"
 
@@ -48,6 +49,7 @@ constexpr UINT WM_TRAY = WM_APP + 1;
 constexpr UINT WM_APPLY_SHELL_UI = WM_APP + 2;
 constexpr UINT WM_APPS_SCAN_DONE = WM_APP + 3;
 constexpr UINT WM_SHOW_APPS = WM_APP + 4;
+constexpr UINT WM_AURALITE_SMOKE = WM_APP + 5;
 constexpr UINT_PTR kTimerClock = 2;
 constexpr UINT_PTR kTimerShellUi = 3;
 constexpr int kTrayId = 1;
@@ -3089,6 +3091,9 @@ LRESULT CALLBACK HostProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     case WM_SHOW_APPS:
       ShowAppsWindow();
       return 0;
+    case WM_AURALITE_SMOKE:
+      family_shell::ui::ShowAuraliteSmokeWindow();
+      return 0;
     case WM_APPS_SCAN_DONE:
       HandleAppsScanDone(static_cast<unsigned>(wParam),
                          reinterpret_cast<std::vector<family_shell::ShortcutEntry>*>(lParam));
@@ -3227,9 +3232,13 @@ int APIENTRY wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR, int) {
     ApplyShellUi();
     StartAppsScan();
 
+    // Task 0: empty auralite::ui window on the Shell MessageLoop (no Application::Run).
+    PostMessageW(host, WM_AURALITE_SMOKE, 0, 0);
+
     view::AcceleratorHandler handler;
     MessageLoopForUI::current()->Run(&handler);
 
+    family_shell::ui::DestroyAuraliteSmokeWindow();
     family_shell::ui::DestroyAppsWindow();
     g_apps = nullptr;
     DestroyTaskStrip();
