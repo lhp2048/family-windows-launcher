@@ -10,7 +10,6 @@
 #include "gfx/canvas.h"
 #include "gfx/color.h"
 #include "gfx/font.h"
-#include "gfx/gdiplus_initializer.h"
 #include "gfx/rect.h"
 #include "message_framework/message_loop.h"
 #include "message_framework/task.h"
@@ -40,7 +39,6 @@ enum {
 TaskStripCallbacks g_callbacks = {};
 view::Widget* g_strip_widget = NULL;
 bool g_aura_inited = false;
-gfx::GdiplusInitializer* g_gdiplus = NULL;
 base::AtExitManager* g_at_exit = NULL;
 
 // Pixel-height font. AuraLite Font(name, size) uses points via LOGPIXELSY (often
@@ -97,6 +95,31 @@ bool QueryBattery(bool* present, bool* charging, int* percent) {
   *charging = (sps.ACLineStatus == 1) || ((sps.BatteryFlag & 8) != 0);
   return true;
 }
+
+void RunAppsCallback() {
+  if (g_callbacks.on_apps) {
+    g_callbacks.on_apps();
+  }
+}
+
+void RunSettingsCallback() {
+  if (g_callbacks.on_settings) {
+    g_callbacks.on_settings();
+  }
+}
+
+class FunctionTask : public Task {
+ public:
+  explicit FunctionTask(void (*fn)()) : fn_(fn) {}
+  virtual void Run() {
+    if (fn_) {
+      fn_();
+    }
+  }
+
+ private:
+  void (*fn_)();
+};
 
 class TaskStripView : public view::View {
  public:
@@ -218,39 +241,26 @@ class TaskStripView : public view::View {
                             charging ? gfx::Color(255, 210, 96) : gfx::Color(200, 208, 218),
                             col_left, h - pct_h - 2, battery_col_w, pct_h,
                             gfx::Canvas::TEXT_ALIGN_CENTER);
-      // Cap + body via FillRect only (GDI Rectangle's exclusive right/bottom
-      // made the green fill look 1px off to one side).
-      const COLORREF frame = charging ? RGB(255, 200, 72) : RGB(170, 178, 190);
-      const COLORREF fill_c = charging ? RGB(64, 210, 150) : RGB(110, 186, 120);
-      const COLORREF hole = RGB(22, 24, 28);
+
+      // Canvas-only (no BeginPlatformPaint): GDI on D2D paint canvases zeros
+      // alpha / ignores the dirty-rect translate and breaks the battery look.
+      const gfx::Color frame =
+          charging ? gfx::Color(255, 200, 72) : gfx::Color(170, 178, 190);
+      const gfx::Color fill_c =
+          charging ? gfx::Color(64, 210, 150) : gfx::Color(110, 186, 120);
+      const gfx::Color hole(22, 24, 28);
       const int cap_h = (std::max)(2, scale / 50);
       const int body_top = by + cap_h;
-      const int body_bot = body_top + bh;
-      canvas->FillRectInt(charging ? gfx::Color(255, 200, 72) : gfx::Color(170, 178, 190),
-                          bx + body_w / 4, by, body_w - body_w / 2, cap_h);
-      HDC hdc = canvas->BeginPlatformPaint();
-      if (hdc) {
-        HBRUSH frame_br = CreateSolidBrush(frame);
-        HBRUSH hole_br = CreateSolidBrush(hole);
-        HBRUSH fill_br = CreateSolidBrush(fill_c);
-        RECT outer = {bx, body_top, bx + body_w, body_bot};
-        FillRect(hdc, &outer, frame_br);
-        RECT inner = {bx + 1, body_top + 1, bx + body_w - 1, body_bot - 1};
-        FillRect(hdc, &inner, hole_br);
-        const int inner_h = (body_bot - 1) - (body_top + 1);
+      canvas->FillRectInt(frame, bx + body_w / 4, by, body_w / 2, cap_h);
+      canvas->FillRectInt(frame, bx, body_top, body_w, bh);
+      if (bh > 2 && body_w > 2) {
+        canvas->FillRectInt(hole, bx + 1, body_top + 1, body_w - 2, bh - 2);
+        const int inner_h = bh - 2;
         const int fill_h = (inner_h > 0) ? (inner_h * percent / 100) : 0;
         if (fill_h > 0) {
-          // Same inset on L/R: outer±1 hole, then ±1 more for fill → ±2 from outer.
-          RECT fr = {bx + 2, body_bot - 1 - fill_h, bx + body_w - 2, body_bot - 1};
-          if (fr.top < body_top + 1) {
-            fr.top = body_top + 1;
-          }
-          FillRect(hdc, &fr, fill_br);
+          canvas->FillRectInt(fill_c, bx + 2, body_top + bh - 1 - fill_h, body_w - 4,
+                              fill_h);
         }
-        DeleteObject(fill_br);
-        DeleteObject(hole_br);
-        DeleteObject(frame_br);
-        canvas->EndPlatformPaint(hdc);
       }
     }
   }
@@ -266,25 +276,20 @@ class TaskStripView : public view::View {
     pressed_chip_ = HitChip(event.x(), event.y());
     if (pressed_chip_ >= 0) {
       SchedulePaint();
+      // Activate on press. ReleaseCapture on mouse-up can synthesize
+      // WM_MOUSELEAVE first and used to clear pressed_chip_ before release.
+      ActivateChip(pressed_chip_);
       return true;
     }
     return false;
   }
 
   virtual void OnMouseReleased(const view::MouseEvent& event, bool canceled) {
-    if (!event.IsLeftMouseButton()) {
-      return;
-    }
-    const int hit = canceled ? -1 : HitChip(event.x(), event.y());
-    const int pressed = pressed_chip_;
-    pressed_chip_ = -1;
-    SchedulePaint();
-    if (pressed >= 0 && pressed == hit) {
-      if (pressed == kChipApps && g_callbacks.on_apps) {
-        g_callbacks.on_apps();
-      } else if (pressed == kChipSettings && g_callbacks.on_settings) {
-        g_callbacks.on_settings();
-      }
+    (void)event;
+    (void)canceled;
+    if (pressed_chip_ != -1) {
+      pressed_chip_ = -1;
+      SchedulePaint();
     }
   }
 
@@ -298,14 +303,25 @@ class TaskStripView : public view::View {
 
   virtual void OnMouseExited(const view::MouseEvent& event) {
     (void)event;
-    if (hot_chip_ != -1 || pressed_chip_ != -1) {
+    // Do not clear pressed_chip_ here — capture release can deliver leave
+    // before mouse-up, which previously cancelled the chip click.
+    if (hot_chip_ != -1) {
       hot_chip_ = -1;
-      pressed_chip_ = -1;
       SchedulePaint();
     }
   }
 
  private:
+  void ActivateChip(int chip) {
+    // Defer: creating/showing another WidgetWin inside OnMousePressed races
+    // AuraLite mouse capture after D2D migrate.
+    if (chip == kChipApps && g_callbacks.on_apps) {
+      MessageLoop::current()->PostTask(new FunctionTask(&RunAppsCallback));
+    } else if (chip == kChipSettings && g_callbacks.on_settings) {
+      MessageLoop::current()->PostTask(new FunctionTask(&RunSettingsCallback));
+    }
+  }
+
   void ShowStripContextMenu(int client_x, int client_y) {
     HWND hwnd = g_strip_widget ? g_strip_widget->GetNativeView() : NULL;
     if (!hwnd) {
@@ -338,11 +354,11 @@ class TaskStripView : public view::View {
       }
     } else if (cmd == kMenuApps) {
       if (g_callbacks.on_apps) {
-        g_callbacks.on_apps();
+        MessageLoop::current()->PostTask(new FunctionTask(&RunAppsCallback));
       }
     } else if (cmd == kMenuSettings) {
       if (g_callbacks.on_settings) {
-        g_callbacks.on_settings();
+        MessageLoop::current()->PostTask(new FunctionTask(&RunSettingsCallback));
       }
     } else if (cmd == kMenuExplorer) {
       if (g_callbacks.on_explorer) {
@@ -406,8 +422,6 @@ void InitAuraRuntime() {
     return;
   }
   g_at_exit = new base::AtExitManager();
-  g_gdiplus = new gfx::GdiplusInitializer();
-  g_gdiplus->Init();
   ResourceBundle::InitSharedInstance(base::FilePath());
   g_aura_inited = true;
 }
@@ -416,11 +430,6 @@ void ShutdownAuraRuntime() {
   HideTaskStrip();
   if (g_aura_inited) {
     ResourceBundle::CleanupSharedInstance();
-    if (g_gdiplus) {
-      g_gdiplus->UnInit();
-      delete g_gdiplus;
-      g_gdiplus = NULL;
-    }
     delete g_at_exit;
     g_at_exit = NULL;
     g_aura_inited = false;

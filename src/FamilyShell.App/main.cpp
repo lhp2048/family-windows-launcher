@@ -47,6 +47,7 @@ namespace {
 constexpr UINT WM_TRAY = WM_APP + 1;
 constexpr UINT WM_APPLY_SHELL_UI = WM_APP + 2;
 constexpr UINT WM_APPS_SCAN_DONE = WM_APP + 3;
+constexpr UINT WM_SHOW_APPS = WM_APP + 4;
 constexpr UINT_PTR kTimerClock = 2;
 constexpr UINT_PTR kTimerShellUi = 3;
 constexpr int kTrayId = 1;
@@ -2511,7 +2512,13 @@ void EnsureTaskStrip(HINSTANCE hi) {
     g_stripH = MeasureSystemTaskbarHeight();
   }
   family_shell::ui::TaskStripCallbacks cb = {};
-  cb.on_apps = []() { ShowAppsWindow(); };
+  cb.on_apps = []() {
+    if (g_host && IsWindow(g_host)) {
+      PostMessageW(g_host, WM_SHOW_APPS, 0, 0);
+    } else {
+      ShowAppsWindow();
+    }
+  };
   cb.on_settings = []() { ShowSettings(DialogOwner()); };
   cb.on_terminal = []() {
     // Prefer Windows Terminal; fall back to cmd. Start in user profile.
@@ -3050,7 +3057,7 @@ void ShowTrayMenu(HWND hwnd) {
                                  0, hwnd, nullptr);
   DestroyMenu(menu);
   if (cmd == 4001) {
-    ShowAppsWindow();
+    PostMessageW(hwnd, WM_SHOW_APPS, 0, 0);
   } else if (cmd == 4002) {
     ShowSettings(hwnd);
   } else if (cmd == 4003) {
@@ -3079,6 +3086,9 @@ LRESULT CALLBACK HostProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     case WM_APPLY_SHELL_UI:
       ApplyShellUi();
       return 0;
+    case WM_SHOW_APPS:
+      ShowAppsWindow();
+      return 0;
     case WM_APPS_SCAN_DONE:
       HandleAppsScanDone(static_cast<unsigned>(wParam),
                          reinterpret_cast<std::vector<family_shell::ShortcutEntry>*>(lParam));
@@ -3087,7 +3097,7 @@ LRESULT CALLBACK HostProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
       if (lParam == WM_RBUTTONUP || lParam == WM_CONTEXTMENU) {
         ShowTrayMenu(hwnd);
       } else if (lParam == WM_LBUTTONDBLCLK) {
-        ShowAppsWindow();
+        PostMessageW(hwnd, WM_SHOW_APPS, 0, 0);
       }
       return 0;
     case WM_DESTROY:

@@ -2,9 +2,12 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <map>
 #include <vector>
 
 #include "base/at_exit.h"
+#include "base/basic_types.h"
+#include "gfx/bitmap.h"
 #include "gfx/canvas.h"
 #include "gfx/color.h"
 #include "gfx/font.h"
@@ -35,6 +38,8 @@ view::WidgetWin* g_widget = NULL;
 class AppsView;
 AppsView* g_view = NULL;
 bool g_in_context_menu = false;
+DWORD g_apps_shown_tick = 0;
+std::map<std::wstring, gfx::Bitmap> g_icon_bitmaps;
 
 gfx::Rect TabRect(int tab) {
   const int w = 72;
@@ -44,6 +49,87 @@ gfx::Rect TabRect(int tab) {
 
 gfx::Rect LoadRect(int width) {
   return gfx::Rect(width - 100, 12, 76, 32);
+}
+
+// HICON → premul BGRA for CanvasD2D::DrawBitmapInt (no BeginPlatformPaint).
+gfx::Bitmap BitmapFromHIcon(HICON icon, int size) {
+  if (!icon || size <= 0) {
+    return gfx::Bitmap();
+  }
+
+  BITMAPINFO bmi = {};
+  bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+  bmi.bmiHeader.biWidth = size;
+  bmi.bmiHeader.biHeight = -size;  // top-down
+  bmi.bmiHeader.biPlanes = 1;
+  bmi.bmiHeader.biBitCount = 32;
+  bmi.bmiHeader.biCompression = BI_RGB;
+
+  void* bits = NULL;
+  HDC screen = GetDC(NULL);
+  HDC dc = CreateCompatibleDC(screen);
+  HBITMAP dib = CreateDIBSection(dc, &bmi, DIB_RGB_COLORS, &bits, NULL, 0);
+  ReleaseDC(NULL, screen);
+  if (!dc || !dib || !bits) {
+    if (dib) {
+      DeleteObject(dib);
+    }
+    if (dc) {
+      DeleteDC(dc);
+    }
+    return gfx::Bitmap();
+  }
+
+  HGDIOBJ old = SelectObject(dc, dib);
+  memset(bits, 0, static_cast<size_t>(size) * static_cast<size_t>(size) * 4);
+  DrawIconEx(dc, 0, 0, icon, size, size, 0, NULL, DI_NORMAL);
+  SelectObject(dc, old);
+
+  const int stride = size * 4;
+  std::vector<uint8> pixels(static_cast<size_t>(stride) * static_cast<size_t>(size));
+  memcpy(&pixels[0], bits, pixels.size());
+  DeleteDC(dc);
+  DeleteObject(dib);
+
+  // DrawIconEx often leaves alpha=0 on BI_RGB; promote opaque RGB and premul.
+  for (size_t i = 0; i < pixels.size(); i += 4) {
+    uint8 b = pixels[i + 0];
+    uint8 g = pixels[i + 1];
+    uint8 r = pixels[i + 2];
+    uint8 a = pixels[i + 3];
+    if (a == 0 && (b | g | r) != 0) {
+      a = 255;
+    }
+    pixels[i + 0] = static_cast<uint8>((b * a) / 255);
+    pixels[i + 1] = static_cast<uint8>((g * a) / 255);
+    pixels[i + 2] = static_cast<uint8>((r * a) / 255);
+    pixels[i + 3] = a;
+  }
+
+  return gfx::Bitmap::CreateFromPixels(size, size, stride, pixels);
+}
+
+const gfx::Bitmap& CachedIconBitmap(const std::wstring& path, int size) {
+  static const gfx::Bitmap kEmpty;
+  if (path.empty() || size <= 0 || !g_cb.icon_for_path) {
+    return kEmpty;
+  }
+  std::map<std::wstring, gfx::Bitmap>::iterator it = g_icon_bitmaps.find(path);
+  if (it != g_icon_bitmaps.end()) {
+    return it->second;
+  }
+  HICON icon = g_cb.icon_for_path(path, size);
+  if (!icon) {
+    return kEmpty;
+  }
+  gfx::Bitmap bmp = BitmapFromHIcon(icon, size);
+  if (bmp.IsNull()) {
+    return kEmpty;
+  }
+  // Keep PlatformBitmap alive so D2D's single-slot cache cannot confuse
+  // freed heap addresses across icons during one Paint.
+  g_icon_bitmaps[path] = bmp;
+  return g_icon_bitmaps[path];
 }
 
 class AppsView : public view::View {
@@ -91,7 +177,7 @@ class AppsView : public view::View {
     const size_t count = ItemCount();
 
     if (count == 0 && !(g_cb.is_loading && g_cb.is_loading())) {
-      gfx::Font tip_font(L"Segoe UI", 14);
+      gfx::Font tip_font(L"Microsoft YaHei UI", 14);
       const int tab = g_cb.get_tab ? g_cb.get_tab() : kAppsTabFav;
       const wchar_t* tip = (tab == kAppsTabFav)
                                ? L"暂无常用应用，到「全部」右键加入常用"
@@ -101,34 +187,15 @@ class AppsView : public view::View {
                             gfx::Canvas::TEXT_ALIGN_CENTER);
     }
 
-    // Icons + labels + hover all via GDI on the platform HDC. Mixing GDI+ text
-    // after EndPlatformPaint can fail to show under AuraLite's canvas.
-    HDC hdc = canvas->BeginPlatformPaint();
-    if (hdc) {
-      HRGN clip = CreateRectRgn(0, kHeaderH, lb.width(), lb.height() - kContentBottomPad);
-      SelectClipRgn(hdc, clip);
-      SetBkMode(hdc, TRANSPARENT);
-      HFONT title_font =
-          CreateFontW(-14, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
-                      OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
-                      DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
-      HFONT old_font = title_font ? static_cast<HFONT>(SelectObject(hdc, title_font)) : NULL;
-      for (size_t i = 0; i < count; ++i) {
-        gfx::Rect cell = CellRect(static_cast<int>(i), m);
-        if (cell.bottom() < kHeaderH || cell.y() > lb.height() - kContentBottomPad) {
-          continue;
-        }
-        DrawCellGdi(hdc, static_cast<int>(i), cell);
+    // Canvas-only cells. BeginPlatformPaint mid-WM_PAINT resets the D2D
+    // render-target transform and was blanking the apps window after D2D migrate.
+    gfx::Font title_font(L"Microsoft YaHei UI", 10);
+    for (size_t i = 0; i < count; ++i) {
+      gfx::Rect cell = CellRect(static_cast<int>(i), m);
+      if (cell.bottom() < kHeaderH || cell.y() > lb.height() - kContentBottomPad) {
+        continue;
       }
-      if (old_font) {
-        SelectObject(hdc, old_font);
-      }
-      if (title_font) {
-        DeleteObject(title_font);
-      }
-      SelectClipRgn(hdc, NULL);
-      DeleteObject(clip);
-      canvas->EndPlatformPaint(hdc);
+      DrawCellCanvas(canvas, static_cast<int>(i), cell, title_font);
     }
 
     DrawScrollbar(canvas);
@@ -591,24 +658,17 @@ class AppsView : public view::View {
                         thumb.y(), thumb.width(), thumb.height());
   }
 
-  void DrawCellGdi(HDC hdc, int index, const gfx::Rect& cell) {
+  void DrawCellCanvas(gfx::Canvas* canvas, int index, const gfx::Rect& cell,
+                      const gfx::Font& title_font) {
     const bool hot = (index == hover_);
     const bool sel = (index == selected_);
     if (hot || sel) {
-      HBRUSH fill = CreateSolidBrush(sel ? RGB(32, 58, 92) : RGB(40, 48, 58));
-      RECT fr = {cell.x(), cell.y(), cell.right(), cell.bottom()};
-      FillRect(hdc, &fr, fill);
-      DeleteObject(fill);
+      canvas->FillRectInt(sel ? gfx::Color(32, 58, 92) : gfx::Color(40, 48, 58), cell.x(),
+                          cell.y(), cell.width(), cell.height());
     }
     if (sel) {
-      HPEN pen = CreatePen(PS_SOLID, 1, RGB(70, 140, 220));
-      HPEN old = static_cast<HPEN>(SelectObject(hdc, pen));
-      HBRUSH null_br = static_cast<HBRUSH>(GetStockObject(NULL_BRUSH));
-      HBRUSH old_br = static_cast<HBRUSH>(SelectObject(hdc, null_br));
-      Rectangle(hdc, cell.x(), cell.y(), cell.right(), cell.bottom());
-      SelectObject(hdc, old_br);
-      SelectObject(hdc, old);
-      DeleteObject(pen);
+      canvas->DrawRectInt(gfx::Color(70, 140, 220), cell.x(), cell.y(), cell.width(),
+                          cell.height());
     }
 
     std::wstring title;
@@ -616,20 +676,22 @@ class AppsView : public view::View {
     if (!g_cb.item_at || !g_cb.item_at(static_cast<size_t>(index), &title, &path)) {
       return;
     }
-    if (g_cb.icon_for_path) {
-      HICON icon = g_cb.icon_for_path(path, kIconSize);
-      if (icon) {
-        const int ix = cell.x() + (cell.width() - kIconSize) / 2;
-        const int iy = cell.y() + 8;
-        DrawIconEx(hdc, ix, iy, icon, kIconSize, kIconSize, 0, NULL, DI_NORMAL);
-      }
+
+    const int ix = cell.x() + (cell.width() - kIconSize) / 2;
+    const int iy = cell.y() + 8;
+    const gfx::Bitmap& bmp = CachedIconBitmap(path, kIconSize);
+    if (!bmp.IsNull()) {
+      canvas->DrawBitmapInt(bmp, ix, iy);
+    } else {
+      canvas->FillRectInt(gfx::Color(40, 44, 52), ix, iy, kIconSize, kIconSize);
     }
 
     const int text_top = cell.y() + 8 + kIconSize + 4;
-    RECT text_rc = {cell.x() + 4, text_top, cell.right() - 4, cell.bottom() - 4};
-    SetTextColor(hdc, sel ? RGB(230, 238, 248) : RGB(200, 210, 220));
-    DrawTextW(hdc, title.c_str(), -1, &text_rc,
-              DT_CENTER | DT_TOP | DT_WORDBREAK | DT_END_ELLIPSIS);
+    canvas->DrawStringInt(title, title_font,
+                          sel ? gfx::Color(230, 238, 248) : gfx::Color(200, 210, 220),
+                          cell.x() + 4, text_top, cell.width() - 8,
+                          (std::max)(16, cell.bottom() - text_top - 4),
+                          gfx::Canvas::TEXT_ALIGN_CENTER);
   }
 
   int scroll_y_;
@@ -647,7 +709,11 @@ class AppsWidgetWin : public view::WidgetWin {
   virtual void OnActivate(UINT action, BOOL minimized, HWND window) {
     view::WidgetWin::OnActivate(action, minimized, window);
     if (action == WA_INACTIVE && !minimized && !g_in_context_menu) {
-      // Defer hide so deactivate from our own menus/dialogs settles first.
+      // Opening from the NOACTIVATE strip / deferred PostTask can deliver a
+      // spurious deactivate; ignore briefly after show.
+      if (GetTickCount() - g_apps_shown_tick < 500) {
+        return;
+      }
       PostMessageW(GetNativeView(), WM_APP + 77, 0, 0);
     }
   }
@@ -655,6 +721,9 @@ class AppsWidgetWin : public view::WidgetWin {
   virtual LRESULT OnWndProc(UINT message, WPARAM w_param, LPARAM l_param) {
     if (message == WM_APP + 77) {
       if (!g_in_context_menu && IsVisible()) {
+        if (GetTickCount() - g_apps_shown_tick < 500) {
+          return 0;
+        }
         HideAppsWindow();
       }
       return 0;
@@ -663,9 +732,36 @@ class AppsWidgetWin : public view::WidgetWin {
   }
 };
 
-void EnsureWidget() {
-  if (g_widget) {
+void LogApps(const wchar_t* msg) {
+  wchar_t path[MAX_PATH] = {};
+  if (!GetTempPathW(MAX_PATH, path)) {
     return;
+  }
+  wcscat_s(path, L"familyshell_apps.log");
+  FILE* f = NULL;
+  if (_wfopen_s(&f, path, L"a, ccs=UTF-8") != 0 || !f) {
+    return;
+  }
+  SYSTEMTIME st = {};
+  GetLocalTime(&st);
+  fwprintf(f, L"%02d:%02d:%02d.%03d %s\n", st.wHour, st.wMinute, st.wSecond, st.wMilliseconds,
+           msg ? msg : L"");
+  fclose(f);
+}
+
+void EnsureWidget(bool force_recreate) {
+  if (force_recreate && g_widget) {
+    view::WidgetWin* old = g_widget;
+    g_widget = NULL;
+    g_view = NULL;
+    old->CloseNow();
+  } else if (g_widget) {
+    HWND existing = g_widget->GetNativeView();
+    if (existing && IsWindow(existing)) {
+      return;
+    }
+    g_widget = NULL;
+    g_view = NULL;
   }
   AppsWidgetWin* w = new AppsWidgetWin();
   w->set_window_style(WS_POPUP | WS_CLIPCHILDREN);
@@ -680,6 +776,9 @@ void EnsureWidget() {
   w->SetContentsView(view);
   g_widget = w;
   g_view = view;
+  wchar_t buf[128];
+  swprintf_s(buf, L"EnsureWidget hwnd=%p", g_widget->GetNativeView());
+  LogApps(buf);
 }
 
 }  // namespace
@@ -689,27 +788,66 @@ void SetAppsWindowCallbacks(const AppsWindowCallbacks& cb) {
 }
 
 void ShowAppsWindow() {
+  LogApps(L"ShowAppsWindow enter");
   if (g_cb.on_prepare_show) {
     g_cb.on_prepare_show();
   }
-  EnsureWidget();
+  // Always recreate: reused HWND after D2D migrate was ending up invisible /
+  // unpainted even when ShowWindow succeeded.
+  EnsureWidget(true);
   if (!g_widget) {
+    LogApps(L"ShowAppsWindow: no widget");
     return;
   }
   const int sx = GetSystemMetrics(SM_CXSCREEN);
   const int sy = GetSystemMetrics(SM_CYSCREEN);
-  g_widget->SetBounds(gfx::Rect((sx - kAppsW) / 2, (sy - kAppsH) / 2, kAppsW, kAppsH));
-  g_widget->SetAlwaysOnTop(true);
-  g_widget->Show();
+  const int x = (sx - kAppsW) / 2;
+  const int y = (sy - kAppsH) / 2;
+  g_widget->SetBounds(gfx::Rect(x, y, kAppsW, kAppsH));
+
   HWND hwnd = g_widget->GetNativeView();
-  if (hwnd) {
-    SetForegroundWindow(hwnd);
-    SetFocus(hwnd);
+  if (!hwnd || !IsWindow(hwnd)) {
+    LogApps(L"ShowAppsWindow: hwnd invalid after create");
+    return;
   }
+
+  g_apps_shown_tick = GetTickCount();
+  LONG_PTR ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+  SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex | WS_EX_TOPMOST);
+  SetWindowPos(hwnd, HWND_TOPMOST, x, y, kAppsW, kAppsH,
+               SWP_SHOWWINDOW | SWP_FRAMECHANGED);
+  ShowWindow(hwnd, SW_SHOWNORMAL);
+  BringWindowToTop(hwnd);
+
+  HWND fg = GetForegroundWindow();
+  DWORD fg_tid = fg ? GetWindowThreadProcessId(fg, NULL) : 0;
+  const DWORD cur_tid = GetCurrentThreadId();
+  const bool attached =
+      (fg_tid != 0 && fg_tid != cur_tid) && AttachThreadInput(cur_tid, fg_tid, TRUE);
+  SetForegroundWindow(hwnd);
+  if (attached) {
+    AttachThreadInput(cur_tid, fg_tid, FALSE);
+  }
+  SetActiveWindow(hwnd);
+  SetFocus(hwnd);
+
+  InvalidateRect(hwnd, NULL, FALSE);
+  UpdateWindow(hwnd);
+  RedrawWindow(hwnd, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW | RDW_ALLCHILDREN);
+
   if (g_view) {
     g_view->RequestFocus();
     g_view->SchedulePaint();
   }
+
+  RECT wr = {};
+  GetWindowRect(hwnd, &wr);
+  wchar_t buf[256];
+  swprintf_s(buf,
+             L"ShowAppsWindow done hwnd=%p visible=%d fg=%d rect=(%d,%d)-(%d,%d)", hwnd,
+             IsWindowVisible(hwnd) ? 1 : 0, (GetForegroundWindow() == hwnd) ? 1 : 0, wr.left,
+             wr.top, wr.right, wr.bottom);
+  LogApps(buf);
 }
 
 void HideAppsWindow() {
@@ -725,6 +863,8 @@ void HideAppsWindow() {
 }
 
 void RefreshAppsWindow() {
+  // Shortcuts/fav changes may remap paths; drop decoded bitmaps so icons reload.
+  g_icon_bitmaps.clear();
   if (g_view) {
     g_view->ClampScroll();
     g_view->SchedulePaint();
@@ -740,6 +880,7 @@ HWND GetAppsWindowHwnd() {
 }
 
 void DestroyAppsWindow() {
+  g_icon_bitmaps.clear();
   if (!g_widget) {
     g_view = NULL;
     return;
