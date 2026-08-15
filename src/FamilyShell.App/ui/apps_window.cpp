@@ -10,7 +10,11 @@
 
 #include "auralite/async/awaiters.h"
 #include "auralite/canvas.h"
-#include "auralite/ui/node.h"
+#include "auralite/ui/button.h"
+#include "auralite/ui/column.h"
+#include "auralite/ui/label.h"
+#include "auralite/ui/row.h"
+#include "auralite/ui/user_control.h"
 #include "auralite/ui/window.h"
 
 #pragma comment(lib, "Comctl32.lib")
@@ -28,6 +32,7 @@ constexpr int kScrollW = 6;
 constexpr int kScrollMargin = 6;
 constexpr int kIconSize = 48;
 constexpr int kCellPad = 64;
+constexpr int kMinCellW = 100;
 constexpr int kCmdOpen = 4101;
 constexpr int kCmdFav = 4102;
 constexpr UINT_PTR kAppsSubclassId = 42;
@@ -35,8 +40,12 @@ constexpr UINT kMsgAutoHide = WM_APP + 77;
 
 AppsWindowCallbacks g_cb = {};
 std::unique_ptr<auralite::ui::Window> g_window;
-class AppsPanel;
-AppsPanel* g_panel = nullptr;
+class AppsGrid;
+AppsGrid* g_grid = nullptr;
+auralite::ui::Button* g_tab_fav = nullptr;
+auralite::ui::Button* g_tab_all = nullptr;
+auralite::ui::Button* g_load_btn = nullptr;
+auralite::ui::Label* g_status = nullptr;
 bool g_in_context_menu = false;
 DWORD g_apps_shown_tick = 0;
 
@@ -58,16 +67,6 @@ auralite::RectF R(int x, int y, int w, int h) {
 
 bool Contains(const auralite::RectF& r, float x, float y) {
   return x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h;
-}
-
-auralite::RectF TabRect(int tab) {
-  const float w = 72.f;
-  const float gap = 8.f;
-  return R(24.f + tab * (w + gap), 12.f, w, 32.f);
-}
-
-auralite::RectF LoadRect(float width) {
-  return R(width - 100.f, 12.f, 76.f, 32.f);
 }
 
 std::vector<uint8_t> BgraFromHIcon(HICON icon, int size) {
@@ -173,6 +172,53 @@ void ClearIconGpuCache() {
   g_icon_images.clear();
 }
 
+auralite::ui::Button* MakeHeaderButton(const wchar_t* label, float w, float h,
+                                       std::function<void()> on_click) {
+  auto* btn = new auralite::ui::Button();
+  btn->text(label)
+      .preferred_size(w, h)
+      .text_color(auralite::ColorF::FromRgb(235, 240, 245))
+      .on_click(std::move(on_click));
+  return btn;
+}
+
+void StyleTabButton(auralite::ui::Button* btn, bool active) {
+  if (!btn) {
+    return;
+  }
+  if (active) {
+    btn->bg(auralite::ColorF::FromRgb(36, 90, 140))
+        .bg_hover(auralite::ColorF::FromRgb(48, 110, 170))
+        .bg_pressed(auralite::ColorF::FromRgb(28, 70, 120));
+  } else {
+    btn->bg(auralite::ColorF::FromRgb(28, 32, 38))
+        .bg_hover(auralite::ColorF::FromRgb(50, 56, 66))
+        .bg_pressed(auralite::ColorF::FromRgb(22, 26, 32));
+  }
+}
+
+void SyncHeaderUi() {
+  const int tab = g_cb.get_tab ? g_cb.get_tab() : kAppsTabFav;
+  StyleTabButton(g_tab_fav, tab == kAppsTabFav);
+  StyleTabButton(g_tab_all, tab == kAppsTabAll);
+
+  const bool loading = g_cb.is_loading && g_cb.is_loading();
+  if (g_load_btn) {
+    g_load_btn->set_enabled(tab == kAppsTabAll && !loading);
+    g_load_btn->bg(loading ? auralite::ColorF::FromRgb(40, 44, 52)
+                           : auralite::ColorF::FromRgb(36, 90, 140))
+        .bg_hover(auralite::ColorF::FromRgb(48, 110, 170))
+        .bg_pressed(auralite::ColorF::FromRgb(28, 70, 120));
+  }
+  if (g_status) {
+    std::wstring status;
+    if (g_cb.get_status) {
+      g_cb.get_status(&status);
+    }
+    g_status->text(status);
+  }
+}
+
 LRESULT CALLBACK AppsWndSubclass(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam,
                                  UINT_PTR, DWORD_PTR) {
   if (msg == WM_ACTIVATE) {
@@ -226,23 +272,22 @@ void LogApps(const wchar_t* msg) {
   fclose(f);
 }
 
-class AppsPanel : public auralite::ui::Node {
+class AppsGrid : public auralite::ui::UserControl {
  public:
-  AppsPanel() {
+  AppsGrid() {
     set_focusable(true);
-    fill_width().fill_height();
+    wants_mouse_wheel(true);
+    fill_width().fill_height().weight(1.f);
   }
 
-  ~AppsPanel() override {
-    if (g_panel == this) {
-      g_panel = nullptr;
+  ~AppsGrid() override {
+    if (g_grid == this) {
+      g_grid = nullptr;
     }
   }
 
   void ResetInteraction() {
     hover_ = -1;
-    hot_tab_ = -1;
-    hot_load_ = false;
     selected_ = -1;
     scroll_y_ = 0;
     scroll_drag_ = false;
@@ -264,10 +309,6 @@ class AppsPanel : public auralite::ui::Node {
     }
   }
 
-  auralite::ui::SizeF Measure(float max_w, float max_h) override {
-    return ResolveSize(max_w, max_h, max_w, max_h);
-  }
-
   void Paint(auralite::Canvas& canvas) override {
     const float w = bounds_.w;
     const float h = bounds_.h;
@@ -281,28 +322,20 @@ class AppsPanel : public auralite::ui::Node {
       const wchar_t* tip = (tab == kAppsTabFav)
                                ? L"暂无常用应用，到「全部」右键加入常用"
                                : L"暂无应用，可点击「加载」刷新";
-      canvas.DrawText(tip,
-                      R(bounds_.x + 40.f, bounds_.y + kHeaderH, w - 80.f, h - kHeaderH),
+      canvas.DrawText(tip, R(bounds_.x + 40.f, bounds_.y + 24.f, w - 80.f, h - 48.f),
                       auralite::ColorF::FromRgb(120, 130, 140), 14.f, L"Microsoft YaHei UI",
                       auralite::TextHAlign::Center);
     }
 
     for (size_t i = 0; i < count; ++i) {
       auralite::RectF cell = CellRect(static_cast<int>(i), m);
-      if (cell.y + cell.h < bounds_.y + kHeaderH ||
-          cell.y > bounds_.y + h - kContentBottomPad) {
+      if (cell.y + cell.h < bounds_.y || cell.y > bounds_.y + h) {
         continue;
       }
       DrawCell(canvas, static_cast<int>(i), cell);
     }
 
     DrawScrollbar(canvas);
-    DrawHeader(canvas);
-    const auto border = auralite::ColorF::FromRgb(92, 110, 136);
-    canvas.FillRect(R(bounds_.x, bounds_.y, w, 1.f), border);
-    canvas.FillRect(R(bounds_.x, bounds_.y + h - 1.f, w, 1.f), border);
-    canvas.FillRect(R(bounds_.x, bounds_.y, 1.f, h), border);
-    canvas.FillRect(R(bounds_.x + w - 1.f, bounds_.y, 1.f, h), border);
   }
 
   void OnMouseDown(const auralite::ui::MouseEvent& event) override {
@@ -311,8 +344,8 @@ class AppsPanel : public auralite::ui::Node {
 
     if (event.button == auralite::ui::MouseButton::Left) {
       auralite::RectF thumb;
-      if (ScrollThumbRect(&thumb) && Contains(R(thumb.x - 2.f, thumb.y, thumb.w + 4.f, thumb.h),
-                                             x, y)) {
+      if (ScrollThumbRect(&thumb) &&
+          Contains(R(thumb.x - 2.f, thumb.y, thumb.w + 4.f, thumb.h), x, y)) {
         scroll_drag_ = true;
         scroll_drag_from_y_ = static_cast<int>(y);
         scroll_drag_from_pos_ = scroll_y_;
@@ -331,22 +364,6 @@ class AppsPanel : public auralite::ui::Node {
         return;
       }
 
-      for (int t = 0; t < 2; ++t) {
-        auralite::RectF tab = TabRect(t);
-        tab.x += bounds_.x;
-        tab.y += bounds_.y;
-        if (Contains(tab, x, y)) {
-          if (g_cb.set_tab) {
-            g_cb.set_tab(t);
-          }
-          ResetInteraction();
-          RequestRepaint();
-          return;
-        }
-      }
-      if (HitLoad(x, y)) {
-        return;
-      }
       const int idx = HitItem(x, y);
       if (idx >= 0) {
         selected_ = idx;
@@ -374,16 +391,7 @@ class AppsPanel : public auralite::ui::Node {
     if (event.button != auralite::ui::MouseButton::Left) {
       return;
     }
-    const float x = event.x;
-    const float y = event.y;
-    if (HitLoad(x, y)) {
-      if (g_cb.on_load) {
-        g_cb.on_load();
-      }
-      RequestRepaint();
-      return;
-    }
-    const int idx = HitItem(x, y);
+    const int idx = HitItem(event.x, event.y);
     if (idx >= 0) {
       const DWORD now = GetTickCount();
       const bool is_dbl =
@@ -419,26 +427,18 @@ class AppsPanel : public auralite::ui::Node {
       return;
     }
     const int hot = HitItem(event.x, event.y);
-    const int tab = HitTab(event.x, event.y);
-    const bool load = HitLoad(event.x, event.y);
-    if (hot != hover_ || tab != hot_tab_ || load != hot_load_) {
+    if (hot != hover_) {
       hover_ = hot;
-      hot_tab_ = tab;
-      hot_load_ = load;
       RequestRepaint();
     }
   }
 
   void OnMouseLeave(const auralite::ui::MouseEvent&) override {
-    if (hover_ != -1 || hot_tab_ != -1 || hot_load_) {
+    if (hover_ != -1) {
       hover_ = -1;
-      hot_tab_ = -1;
-      hot_load_ = false;
       RequestRepaint();
     }
   }
-
-  bool WantsMouseWheel() const override { return true; }
 
   void OnMouseWheel(const auralite::ui::MouseEvent& e) override {
     ScrollBy(-(e.wheel_delta / WHEEL_DELTA) * 48);
@@ -485,7 +485,7 @@ class AppsPanel : public auralite::ui::Node {
 
   void OnDeviceLost() override {
     ClearIconGpuCache();
-    Node::OnDeviceLost();
+    UserControl::OnDeviceLost();
   }
 
  private:
@@ -512,35 +512,27 @@ class AppsPanel : public auralite::ui::Node {
         (Width() > gutter) ? (static_cast<int>(Width()) - gutter) : static_cast<int>(Width());
     m.cell_h = kIconSize + kCellPad;
 
-    m.cols = 6;
-    if (count > 0 && count < 6) {
+    m.cols = (std::max)(1, area_w / kMinCellW);
+    if (count > 0 && count < m.cols) {
       m.cols = count;
     }
     if (m.cols < 1) {
       m.cols = 1;
     }
 
-    m.cell_w = (area_w > 40) ? (area_w / 6) : 100;
-    if (count > 0 && count < 6) {
-      m.cell_w = m.cell_w > 120 ? m.cell_w : 120;
-      if (m.cell_w * m.cols > area_w && m.cols > 0) {
-        m.cell_w = area_w / m.cols;
-      }
-    } else {
-      m.cell_w = (area_w > 40) ? (area_w / m.cols) : 100;
-    }
+    m.cell_w = (area_w > 40) ? (area_w / m.cols) : kMinCellW;
 
     const int rows = count > 0 ? (count + m.cols - 1) / m.cols : 0;
     const int grid_w = m.cols * m.cell_w;
     const int grid_h = rows * m.cell_h;
     m.start_x = (area_w - grid_w) / 2;
     const int avail_h =
-        static_cast<int>(Height()) - kHeaderH - kContentTopPad - kContentBottomPad;
+        static_cast<int>(Height()) - kContentTopPad - kContentBottomPad;
     int pad_y = 0;
     if (rows > 0 && grid_h < avail_h) {
       pad_y = (avail_h - grid_h) / 2;
     }
-    m.start_y = kHeaderH + kContentTopPad + pad_y - scroll_y_;
+    m.start_y = kContentTopPad + pad_y - scroll_y_;
     return m;
   }
 
@@ -549,7 +541,7 @@ class AppsPanel : public auralite::ui::Node {
     const int count = static_cast<int>(ItemCount());
     const int rows = count > 0 ? (count + m.cols - 1) / m.cols : 0;
     const int grid_h = rows * m.cell_h;
-    const int padded = kHeaderH + kContentTopPad + grid_h + kContentBottomPad;
+    const int padded = kContentTopPad + grid_h + kContentBottomPad;
     if (padded <= static_cast<int>(Height())) {
       return static_cast<int>(Height());
     }
@@ -564,8 +556,8 @@ class AppsPanel : public auralite::ui::Node {
 
   void ScrollTrackRect(auralite::RectF* out) const {
     *out = R(bounds_.x + Width() - kScrollMargin - kScrollW,
-             bounds_.y + kHeaderH + kContentTopPad, static_cast<float>(kScrollW),
-             Height() - kHeaderH - kContentTopPad - kContentBottomPad);
+             bounds_.y + kContentTopPad, static_cast<float>(kScrollW),
+             Height() - kContentTopPad - kContentBottomPad);
   }
 
   bool ScrollThumbRect(auralite::RectF* out) const {
@@ -605,9 +597,6 @@ class AppsPanel : public auralite::ui::Node {
   }
 
   int HitItem(float x, float y) const {
-    if (y < bounds_.y + kHeaderH) {
-      return -1;
-    }
     ContentMetrics m = ComputeMetrics();
     const int count = static_cast<int>(ItemCount());
     for (int i = 0; i < count; ++i) {
@@ -616,29 +605,6 @@ class AppsPanel : public auralite::ui::Node {
       }
     }
     return -1;
-  }
-
-  int HitTab(float x, float y) const {
-    for (int t = 0; t < 2; ++t) {
-      auralite::RectF tab = TabRect(t);
-      tab.x += bounds_.x;
-      tab.y += bounds_.y;
-      if (Contains(tab, x, y)) {
-        return t;
-      }
-    }
-    return -1;
-  }
-
-  bool HitLoad(float x, float y) const {
-    const int tab = g_cb.get_tab ? g_cb.get_tab() : kAppsTabFav;
-    if (tab != kAppsTabAll || (g_cb.is_loading && g_cb.is_loading())) {
-      return false;
-    }
-    auralite::RectF load = LoadRect(Width());
-    load.x += bounds_.x;
-    load.y += bounds_.y;
-    return Contains(load, x, y);
   }
 
   void LaunchIndex(int index) {
@@ -694,7 +660,7 @@ class AppsPanel : public auralite::ui::Node {
       return;
     }
     const auralite::RectF cell = CellRect(selected_, m);
-    const float view_top = bounds_.y + kHeaderH + kContentTopPad;
+    const float view_top = bounds_.y + kContentTopPad;
     const float view_bottom = bounds_.y + Height() - kContentBottomPad;
     if (cell.y < view_top) {
       scroll_y_ -= static_cast<int>(view_top - cell.y);
@@ -737,60 +703,8 @@ class AppsPanel : public auralite::ui::Node {
         selected_ = count - 1;
       }
       ClampScroll();
+      SyncHeaderUi();
       RequestRepaint();
-    }
-  }
-
-  void DrawHeader(auralite::Canvas& canvas) {
-    canvas.FillRect(R(bounds_.x, bounds_.y, Width(), static_cast<float>(kHeaderH)),
-                    auralite::ColorF::FromRgb(14, 16, 20));
-    const wchar_t* labels[2] = {L"常用", L"全部"};
-    const int tab = g_cb.get_tab ? g_cb.get_tab() : kAppsTabFav;
-    for (int t = 0; t < 2; ++t) {
-      auralite::RectF r = TabRect(t);
-      r.x += bounds_.x;
-      r.y += bounds_.y;
-      const bool on = (tab == t);
-      const bool hot = (hot_tab_ == t);
-      auralite::ColorF fill = auralite::ColorF::FromRgb(28, 32, 38);
-      if (on) {
-        fill = hot ? auralite::ColorF::FromRgb(48, 110, 170)
-                   : auralite::ColorF::FromRgb(36, 90, 140);
-      } else if (hot) {
-        fill = auralite::ColorF::FromRgb(50, 56, 66);
-      }
-      canvas.FillRect(r, fill);
-      canvas.DrawText(labels[t], r,
-                      on || hot ? auralite::ColorF::FromRgb(235, 240, 245)
-                                : auralite::ColorF::FromRgb(150, 158, 168),
-                      13.f, L"Segoe UI", auralite::TextHAlign::Center);
-    }
-    if (tab == kAppsTabAll) {
-      auralite::RectF load = LoadRect(Width());
-      load.x += bounds_.x;
-      load.y += bounds_.y;
-      const bool loading = g_cb.is_loading && g_cb.is_loading();
-      auralite::ColorF fill = auralite::ColorF::FromRgb(36, 90, 140);
-      if (loading) {
-        fill = auralite::ColorF::FromRgb(40, 44, 52);
-      } else if (hot_load_) {
-        fill = auralite::ColorF::FromRgb(48, 110, 170);
-      }
-      canvas.FillRect(load, fill);
-      canvas.DrawText(L"加载", load,
-                      loading ? auralite::ColorF::FromRgb(140, 148, 156)
-                              : auralite::ColorF::FromRgb(230, 236, 242),
-                      13.f, L"Segoe UI", auralite::TextHAlign::Center);
-      if (g_cb.get_status) {
-        std::wstring status;
-        g_cb.get_status(&status);
-        if (!status.empty()) {
-          canvas.DrawText(status,
-                          R(bounds_.x + 180.f, bounds_.y + 12.f, load.x - bounds_.x - 192.f, 32.f),
-                          auralite::ColorF::FromRgb(150, 160, 170), 13.f, L"Segoe UI",
-                          auralite::TextHAlign::Right);
-        }
-      }
     }
   }
 
@@ -844,8 +758,6 @@ class AppsPanel : public auralite::ui::Node {
 
   int scroll_y_ = 0;
   int hover_ = -1;
-  int hot_tab_ = -1;
-  bool hot_load_ = false;
   int selected_ = -1;
   bool scroll_drag_ = false;
   int scroll_drag_from_y_ = 0;
@@ -853,6 +765,19 @@ class AppsPanel : public auralite::ui::Node {
   DWORD last_click_ticks_ = 0;
   int last_click_index_ = -1;
 };
+
+void OnTabClicked(int tab) {
+  if (g_cb.set_tab) {
+    g_cb.set_tab(tab);
+  }
+  if (g_grid) {
+    g_grid->ResetInteraction();
+  }
+  SyncHeaderUi();
+  if (g_window) {
+    g_window->Invalidate();
+  }
+}
 
 void EnsureWindow(bool force_recreate) {
   auralite::async::EnsureUiProxy();
@@ -862,14 +787,22 @@ void EnsureWindow(bool force_recreate) {
       RemoveWindowSubclass(g_window->hwnd(), AppsWndSubclass, kAppsSubclassId);
     }
     g_window.reset();
-    g_panel = nullptr;
+    g_grid = nullptr;
+    g_tab_fav = nullptr;
+    g_tab_all = nullptr;
+    g_load_btn = nullptr;
+    g_status = nullptr;
   } else if (g_window) {
     HWND existing = g_window->hwnd();
     if (existing && IsWindow(existing)) {
       return;
     }
     g_window.reset();
-    g_panel = nullptr;
+    g_grid = nullptr;
+    g_tab_fav = nullptr;
+    g_tab_all = nullptr;
+    g_load_btn = nullptr;
+    g_status = nullptr;
   }
 
   g_window = std::make_unique<auralite::ui::Window>();
@@ -880,10 +813,51 @@ void EnsureWindow(bool force_recreate) {
   }
   StyleAppsWindow(g_window->hwnd());
 
-  auto panel = std::make_unique<AppsPanel>();
-  g_panel = panel.get();
-  g_window->SetRoot(std::move(panel));
-  g_window->SetFocusNode(g_panel);
+  auto root = std::make_unique<auralite::ui::Column>();
+  root->padding(0.f).spacing(0.f).fill_width().fill_height();
+
+  auto* header = new auralite::ui::Row();
+  header->padding(24.f, 12.f, 24.f, 12.f)
+      .spacing(8.f)
+      .child_align(auralite::ui::Align::Center)
+      .fill_width()
+      .fixed_height(static_cast<float>(kHeaderH));
+
+  g_tab_fav = MakeHeaderButton(L"常用", 72.f, 32.f, [] { OnTabClicked(kAppsTabFav); });
+  g_tab_all = MakeHeaderButton(L"全部", 72.f, 32.f, [] { OnTabClicked(kAppsTabAll); });
+  header->AddChild(std::unique_ptr<auralite::ui::Button>(g_tab_fav));
+  header->AddChild(std::unique_ptr<auralite::ui::Button>(g_tab_all));
+
+  g_status = new auralite::ui::Label();
+  g_status->text(L"")
+      .font_size(13.f)
+      .color(auralite::ColorF::FromRgb(150, 160, 170))
+      .align(auralite::ui::TextAlign::Right)
+      .fill_width()
+      .weight(1.f)
+      .fixed_height(32.f);
+  header->AddChild(std::unique_ptr<auralite::ui::Label>(g_status));
+
+  g_load_btn = MakeHeaderButton(L"加载", 76.f, 32.f, [] {
+    if (g_cb.on_load) {
+      g_cb.on_load();
+    }
+    SyncHeaderUi();
+    if (g_window) {
+      g_window->Invalidate();
+    }
+  });
+  header->AddChild(std::unique_ptr<auralite::ui::Button>(g_load_btn));
+
+  root->AddChild(std::unique_ptr<auralite::ui::Row>(header));
+
+  auto grid = std::make_unique<AppsGrid>();
+  g_grid = grid.get();
+  root->AddChild(std::move(grid));
+
+  g_window->SetRoot(std::move(root));
+  g_window->SetFocusNode(g_grid);
+  SyncHeaderUi();
 
   wchar_t buf[128];
   swprintf_s(buf, L"EnsureWindow hwnd=%p", g_window->hwnd());
@@ -933,9 +907,10 @@ void ShowAppsWindow() {
   SetActiveWindow(hwnd);
   SetFocus(hwnd);
 
-  if (g_panel) {
-    g_window->SetFocusNode(g_panel);
-    g_panel->RequestRepaint();
+  SyncHeaderUi();
+  if (g_grid) {
+    g_window->SetFocusNode(g_grid);
+    g_grid->RequestRepaint();
   }
   InvalidateRect(hwnd, nullptr, FALSE);
   UpdateWindow(hwnd);
@@ -957,17 +932,20 @@ void HideAppsWindow() {
   if (g_window && g_window->hwnd()) {
     ShowWindow(g_window->hwnd(), SW_HIDE);
   }
-  if (g_panel) {
-    g_panel->ResetInteraction();
+  if (g_grid) {
+    g_grid->ResetInteraction();
   }
 }
 
 void RefreshAppsWindow() {
   g_icon_pixels.clear();
   ClearIconGpuCache();
-  if (g_panel) {
-    g_panel->ClampScroll();
-    g_panel->RequestRepaint();
+  SyncHeaderUi();
+  if (g_grid) {
+    g_grid->ClampScroll();
+    g_grid->RequestRepaint();
+  } else if (g_window) {
+    g_window->Invalidate();
   }
 }
 
@@ -985,7 +963,11 @@ void DestroyAppsWindow() {
   if (g_window && g_window->hwnd()) {
     RemoveWindowSubclass(g_window->hwnd(), AppsWndSubclass, kAppsSubclassId);
   }
-  g_panel = nullptr;
+  g_grid = nullptr;
+  g_tab_fav = nullptr;
+  g_tab_all = nullptr;
+  g_load_btn = nullptr;
+  g_status = nullptr;
   g_window.reset();
 }
 
