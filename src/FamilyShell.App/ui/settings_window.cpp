@@ -44,7 +44,8 @@ void StyleDialogWindow(HWND hwnd, int w, int h) {
   style |= WS_POPUP | WS_CLIPCHILDREN;
   SetWindowLongW(hwnd, GWL_STYLE, style);
   LONG ex = GetWindowLongW(hwnd, GWL_EXSTYLE);
-  ex |= WS_EX_TOOLWINDOW | WS_EX_TOPMOST;
+  ex |= WS_EX_TOPMOST;
+  ex &= ~WS_EX_TOOLWINDOW;
   SetWindowLongW(hwnd, GWL_EXSTYLE, ex);
   const int x = (GetSystemMetrics(SM_CXSCREEN) - w) / 2;
   const int y = (GetSystemMetrics(SM_CYSCREEN) - h) / 2;
@@ -56,12 +57,15 @@ void ActivateDialogHwnd(HWND hwnd) {
   if (!hwnd) {
     return;
   }
+  AllowSetForegroundWindow(ASFW_ANY);
   ShowWindow(hwnd, SW_SHOWNORMAL);
   HWND fg = GetForegroundWindow();
   DWORD fg_tid = fg ? GetWindowThreadProcessId(fg, nullptr) : 0;
   const DWORD cur_tid = GetCurrentThreadId();
   const bool attached =
       (fg_tid != 0 && fg_tid != cur_tid) && AttachThreadInput(cur_tid, fg_tid, TRUE);
+  SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+               SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
   BringWindowToTop(hwnd);
   SetForegroundWindow(hwnd);
   SetActiveWindow(hwnd);
@@ -211,7 +215,7 @@ void ShowSettingsWindow() {
   window.SetRoot(std::move(root));
 
   ActivateDialogHwnd(window.hwnd());
-  RunModalLoop();
+  RunModalLoop(window.hwnd());
   RemoveWindowSubclass(window.hwnd(), DialogEscSubclass, 1);
 
   if (g_cb.on_closed) {
