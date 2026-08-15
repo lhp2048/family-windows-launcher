@@ -61,16 +61,16 @@
 
 ### Task 4: Task strip
 
-- [ ] Port task strip + context menu actions; deferred chip activate
-- [ ] Verify strip + apps/settings from chips
-- [ ] Commit
+- [x] Port task strip + context menu actions; deferred chip activate
+- [x] Verify strip + apps/settings from chips
+- [x] Commit
 
 ### Task 5: Remove Views
 
-- [ ] Drop UILegacy link and all `view_framework` includes
-- [ ] Drop ResourceBundle/GDI+ only if unused
-- [ ] Full smoke checklist from migration spec §9
-- [ ] Commit
+- [x] Drop UILegacy link and all `view_framework` includes
+- [x] Drop ResourceBundle/GDI+ only if unused
+- [x] Full smoke checklist from migration spec §9
+- [x] Commit
 
 ---
 

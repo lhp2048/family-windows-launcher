@@ -14,7 +14,7 @@ struct TaskStripCallbacks {
   void (*on_system_settings)();
 };
 
-// One-time AuraLite / ResourceBundle bootstrap (safe to call once).
+// One-time AtExit bootstrap (safe to call once).
 void InitAuraRuntime();
 void ShutdownAuraRuntime();
 

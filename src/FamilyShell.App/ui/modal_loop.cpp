@@ -1,14 +1,13 @@
 #include "ui/modal_loop.h"
 
 #include "message_framework/message_loop.h"
-#include "view_framework/focus/accelerator_handler.h"
 
 namespace family_shell {
 namespace ui {
 
 void RunModalLoop() {
-  view::AcceleratorHandler handler;
-  MessageLoopForUI::current()->Run(&handler);
+  // Null dispatcher: TranslateMessage + DispatchMessage (no Views FocusManager).
+  MessageLoopForUI::current()->Run(nullptr);
 }
 
 void QuitModalLoop() {
