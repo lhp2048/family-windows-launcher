@@ -4,17 +4,20 @@
 #include <cstdio>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include <commctrl.h>
 
 #include "auralite/async/awaiters.h"
 #include "auralite/canvas.h"
 #include "auralite/ui/node.h"
+#include "auralite/ui/theme.h"
 #include "auralite/ui/window.h"
 #include "base/at_exit.h"
 #include "message_framework/message_loop.h"
 #include "message_framework/task.h"
 #include "ui/lunar_util.h"
+#include "ui/shell_popup_menu.h"
 
 #pragma comment(lib, "Comctl32.lib")
 
@@ -27,13 +30,7 @@ enum {
   kChipSettings = 1,
   kChipCount = 2,
   kChipPad = 6,
-  kChipGap = 6,
-  kMenuTerminal = 4201,
-  kMenuApps = 4202,
-  kMenuSettings = 4203,
-  kMenuExplorer = 4204,
-  kMenuTaskMgr = 4205,
-  kMenuSystemSettings = 4206
+  kChipGap = 6
 };
 
 constexpr UINT_PTR kStripSubclassId = 43;
@@ -55,7 +52,7 @@ bool Contains(const auralite::RectF& r, float x, float y) {
 }
 
 const wchar_t* UiFace() {
-  return L"Microsoft YaHei UI";
+  return auralite::ui::Theme::Active().font_ui.c_str();
 }
 
 int ChipSideFromH(int strip_h) {
@@ -173,8 +170,9 @@ class TaskStripPanel : public auralite::ui::Node {
     const int body_w = (std::max)(10, (12 * scale) / 100);
     const int body_h = (std::max)(12, (15 * scale) / 100);
 
-    canvas.FillRect(bounds_, auralite::ColorF::FromRgb(22, 24, 28));
-    canvas.FillRect(R(bounds_.x, bounds_.y, w, 1.f), auralite::ColorF::FromRgb(40, 44, 52));
+    const auto& th = auralite::ui::Theme::Active();
+    canvas.FillRect(bounds_, th.window_bg);
+    canvas.FillRect(R(bounds_.x, bounds_.y, w, 1.f), th.divider);
 
     for (int i = 0; i < kChipCount; ++i) {
       DrawChip(canvas, i, strip_h_);
@@ -241,12 +239,12 @@ class TaskStripPanel : public auralite::ui::Node {
     canvas.DrawText(line1,
                     R(bounds_.x + clock_left, bounds_.y + 2.f, static_cast<float>(clock_w),
                       static_cast<float>(top_h - 2)),
-                    auralite::ColorF::FromRgb(236, 240, 246), static_cast<float>(clock_font_px),
+                    th.text, static_cast<float>(clock_font_px),
                     UiFace(), auralite::TextHAlign::Center);
     canvas.DrawText(line2,
                     R(bounds_.x + clock_left, bounds_.y + top_h - 1.f, static_cast<float>(clock_w),
                       static_cast<float>(bot_h)),
-                    auralite::ColorF::FromRgb(188, 196, 206), static_cast<float>(date_font_px),
+                    th.text_muted, static_cast<float>(date_font_px),
                     UiFace(), auralite::TextHAlign::Center);
 
     if (present) {
@@ -262,17 +260,12 @@ class TaskStripPanel : public auralite::ui::Node {
       canvas.DrawText(pct,
                       R(bounds_.x + col_left, bounds_.y + strip_h_ - pct_h - 2.f,
                         static_cast<float>(battery_col_w), static_cast<float>(pct_h)),
-                      charging ? auralite::ColorF::FromRgb(255, 210, 96)
-                               : auralite::ColorF::FromRgb(200, 208, 218),
+                      charging ? th.warning : th.text_muted,
                       static_cast<float>(bat_font_px), UiFace(), auralite::TextHAlign::Center);
 
-      const auralite::ColorF frame =
-          charging ? auralite::ColorF::FromRgb(255, 200, 72)
-                   : auralite::ColorF::FromRgb(170, 178, 190);
-      const auralite::ColorF fill_c =
-          charging ? auralite::ColorF::FromRgb(64, 210, 150)
-                   : auralite::ColorF::FromRgb(110, 186, 120);
-      const auralite::ColorF hole = auralite::ColorF::FromRgb(22, 24, 28);
+      const auralite::ColorF frame = charging ? th.warning : th.text_muted;
+      const auralite::ColorF fill_c = th.glyph;
+      const auralite::ColorF hole = th.window_bg;
       const int cap_h = (std::max)(2, scale / 50);
       const int body_top = by + cap_h;
       canvas.FillRect(R(bounds_.x + bx + body_w / 4.f, bounds_.y + by, body_w / 2.f,
@@ -298,8 +291,7 @@ class TaskStripPanel : public auralite::ui::Node {
 
   void OnMouseDown(const auralite::ui::MouseEvent& event) override {
     if (event.button == auralite::ui::MouseButton::Right) {
-      ShowStripContextMenu(static_cast<int>(event.x - bounds_.x),
-                           static_cast<int>(event.y - bounds_.y));
+      ShowStripContextMenu();
       return;
     }
     if (event.button != auralite::ui::MouseButton::Left) {
@@ -349,56 +341,49 @@ class TaskStripPanel : public auralite::ui::Node {
     }
   }
 
-  void ShowStripContextMenu(int client_x, int client_y) {
+  void ShowStripContextMenu() {
     HWND hwnd = g_strip_window ? g_strip_window->hwnd() : nullptr;
     if (!hwnd) {
       return;
     }
-    HMENU menu = CreatePopupMenu();
-    if (!menu) {
-      return;
-    }
-    AppendMenuW(menu, MF_STRING, kMenuTerminal, L"终端");
-    AppendMenuW(menu, MF_STRING, kMenuApps, L"应用中心");
-    AppendMenuW(menu, MF_STRING, kMenuSettings, L"设置");
-    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, MF_STRING, kMenuExplorer, L"资源管理器");
-    AppendMenuW(menu, MF_STRING, kMenuTaskMgr, L"任务管理器");
-    AppendMenuW(menu, MF_STRING, kMenuSystemSettings, L"系统设置");
+    POINT pt = {};
+    GetCursorPos(&pt);
 
-    POINT pt = {client_x, client_y};
-    ClientToScreen(hwnd, &pt);
-    SetForegroundWindow(hwnd);
-    const int cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN,
-                                   pt.x, pt.y, 0, hwnd, nullptr);
-    DestroyMenu(menu);
-    PostMessageW(hwnd, WM_NULL, 0, 0);
-
-    if (cmd == kMenuTerminal) {
-      if (g_callbacks.on_terminal) {
-        g_callbacks.on_terminal();
-      }
-    } else if (cmd == kMenuApps) {
-      if (g_callbacks.on_apps) {
-        MessageLoop::current()->PostTask(new FunctionTask(&RunAppsCallback));
-      }
-    } else if (cmd == kMenuSettings) {
-      if (g_callbacks.on_settings) {
-        MessageLoop::current()->PostTask(new FunctionTask(&RunSettingsCallback));
-      }
-    } else if (cmd == kMenuExplorer) {
-      if (g_callbacks.on_explorer) {
-        g_callbacks.on_explorer();
-      }
-    } else if (cmd == kMenuTaskMgr) {
-      if (g_callbacks.on_task_manager) {
-        g_callbacks.on_task_manager();
-      }
-    } else if (cmd == kMenuSystemSettings) {
-      if (g_callbacks.on_system_settings) {
-        g_callbacks.on_system_settings();
-      }
-    }
+    std::vector<ShellPopupItem> items;
+    items.push_back({L"终端", [] {
+                       if (g_callbacks.on_terminal) {
+                         g_callbacks.on_terminal();
+                       }
+                     }});
+    items.push_back({L"应用中心", [] {
+                       if (g_callbacks.on_apps) {
+                         MessageLoop::current()->PostTask(
+                             new FunctionTask(&RunAppsCallback));
+                       }
+                     }});
+    items.push_back({L"", {}, true});
+    items.push_back({L"资源管理器", [] {
+                       if (g_callbacks.on_explorer) {
+                         g_callbacks.on_explorer();
+                       }
+                     }});
+    items.push_back({L"任务管理器", [] {
+                       if (g_callbacks.on_task_manager) {
+                         g_callbacks.on_task_manager();
+                       }
+                     }});
+    items.push_back({L"应用设置", [] {
+                       if (g_callbacks.on_settings) {
+                         MessageLoop::current()->PostTask(
+                             new FunctionTask(&RunSettingsCallback));
+                       }
+                     }});
+    items.push_back({L"系统设置", [] {
+                       if (g_callbacks.on_system_settings) {
+                         g_callbacks.on_system_settings();
+                       }
+                     }});
+    ShowShellPopupMenu(hwnd, pt, std::move(items), ShellPopupAlign::BottomLeft);
   }
 
   int HitChip(float x, float y) const {
@@ -415,16 +400,17 @@ class TaskStripPanel : public auralite::ui::Node {
     auralite::RectF r = ChipRectAt(chip, strip_h);
     r.x += bounds_.x;
     r.y += bounds_.y;
-    auralite::ColorF fill = auralite::ColorF::FromRgb(48, 54, 64);
+    const auto& th = auralite::ui::Theme::Active();
+    auralite::ColorF fill = th.surface_alt;
     if (pressed_chip_ == chip) {
-      fill = auralite::ColorF::FromRgb(58, 110, 188);
+      fill = th.accent;
     } else if (hot_chip_ == chip) {
-      fill = auralite::ColorF::FromRgb(62, 70, 84);
+      fill = th.accent_soft;
     }
     canvas.FillRect(r, fill);
     const wchar_t* label = (chip == kChipSettings) ? L"\xE713" : L"\xE71D";
     const int icon_px = (std::max)(16, static_cast<int>(r.h) * 11 / 20);
-    canvas.DrawText(label, r, auralite::ColorF::FromRgb(230, 236, 244),
+    canvas.DrawText(label, r, th.text,
                     static_cast<float>(icon_px), L"Segoe MDL2 Assets",
                     auralite::TextHAlign::Center);
   }
@@ -441,6 +427,9 @@ void InitAuraRuntime() {
     return;
   }
   g_at_exit = new base::AtExitManager();
+  auralite::ui::Theme::RegisterBuiltInLight();
+  auralite::ui::Theme::RegisterBuiltInDark();
+  auralite::ui::Theme::SetActive("dark");
   g_aura_inited = true;
 }
 
@@ -462,12 +451,23 @@ void ShowTaskStrip(int screen_w, int screen_h, int strip_h, const TaskStripCallb
   const int y = screen_h - strip_h;
 
   if (g_strip_window && g_strip_window->hwnd() && IsWindow(g_strip_window->hwnd())) {
+    HWND hwnd = g_strip_window->hwnd();
     if (g_strip_panel) {
       g_strip_panel->SetStripHeight(strip_h);
     }
-    StyleStripWindow(g_strip_window->hwnd(), x, y, screen_w, strip_h);
-    ShowWindow(g_strip_window->hwnd(), SW_SHOWNOACTIVATE);
-    g_strip_window->Invalidate();
+    // Heal path (ApplyShellUi every 2s): refresh callbacks / size only — do not
+    // re-assert HWND_TOPMOST or menus get covered.
+    RECT wr = {};
+    GetWindowRect(hwnd, &wr);
+    const int cur_w = wr.right - wr.left;
+    const int cur_h = wr.bottom - wr.top;
+    if (wr.left != x || wr.top != y || cur_w != screen_w || cur_h != strip_h) {
+      SetWindowPos(hwnd, nullptr, x, y, screen_w, strip_h,
+                   SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+    if (!IsWindowVisible(hwnd)) {
+      ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+    }
     return;
   }
 

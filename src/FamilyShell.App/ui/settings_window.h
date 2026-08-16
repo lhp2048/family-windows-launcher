@@ -1,5 +1,7 @@
 #pragma once
 
+#include <windows.h>
+
 namespace family_shell {
 namespace ui {
 
@@ -23,6 +25,8 @@ struct SettingsWindowCallbacks {
 
 void SetSettingsWindowCallbacks(const SettingsWindowCallbacks& cb);
 void ShowSettingsWindow();
+void CloseSettingsWindow();
+HWND SettingsWindowHwnd();
 
 }  // namespace ui
 }  // namespace family_shell

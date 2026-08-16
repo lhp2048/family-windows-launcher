@@ -14,8 +14,10 @@
 #include "auralite/ui/column.h"
 #include "auralite/ui/label.h"
 #include "auralite/ui/row.h"
+#include "auralite/ui/theme.h"
 #include "auralite/ui/user_control.h"
 #include "auralite/ui/window.h"
+#include "ui/shell_popup_menu.h"
 
 #pragma comment(lib, "Comctl32.lib")
 
@@ -33,8 +35,6 @@ constexpr int kScrollMargin = 6;
 constexpr int kIconSize = 48;
 constexpr int kCellPad = 64;
 constexpr int kMinCellW = 100;
-constexpr int kCmdOpen = 4101;
-constexpr int kCmdFav = 4102;
 constexpr UINT_PTR kAppsSubclassId = 42;
 constexpr UINT kMsgAutoHide = WM_APP + 77;
 
@@ -46,7 +46,6 @@ auralite::ui::Button* g_tab_fav = nullptr;
 auralite::ui::Button* g_tab_all = nullptr;
 auralite::ui::Button* g_load_btn = nullptr;
 auralite::ui::Label* g_status = nullptr;
-bool g_in_context_menu = false;
 DWORD g_apps_shown_tick = 0;
 
 struct IconPixels {
@@ -175,10 +174,7 @@ void ClearIconGpuCache() {
 auralite::ui::Button* MakeHeaderButton(const wchar_t* label, float w, float h,
                                        std::function<void()> on_click) {
   auto* btn = new auralite::ui::Button();
-  btn->text(label)
-      .preferred_size(w, h)
-      .text_color(auralite::ColorF::FromRgb(235, 240, 245))
-      .on_click(std::move(on_click));
+  btn->text(label).preferred_size(w, h).on_click(std::move(on_click));
   return btn;
 }
 
@@ -186,15 +182,8 @@ void StyleTabButton(auralite::ui::Button* btn, bool active) {
   if (!btn) {
     return;
   }
-  if (active) {
-    btn->bg(auralite::ColorF::FromRgb(36, 90, 140))
-        .bg_hover(auralite::ColorF::FromRgb(48, 110, 170))
-        .bg_pressed(auralite::ColorF::FromRgb(28, 70, 120));
-  } else {
-    btn->bg(auralite::ColorF::FromRgb(28, 32, 38))
-        .bg_hover(auralite::ColorF::FromRgb(50, 56, 66))
-        .bg_pressed(auralite::ColorF::FromRgb(22, 26, 32));
-  }
+  btn->variant(active ? auralite::ui::ButtonVariant::Primary
+                      : auralite::ui::ButtonVariant::Secondary);
 }
 
 void SyncHeaderUi() {
@@ -205,12 +194,10 @@ void SyncHeaderUi() {
   const bool loading = g_cb.is_loading && g_cb.is_loading();
   if (g_load_btn) {
     g_load_btn->set_enabled(tab == kAppsTabAll && !loading);
-    g_load_btn->bg(loading ? auralite::ColorF::FromRgb(40, 44, 52)
-                           : auralite::ColorF::FromRgb(36, 90, 140))
-        .bg_hover(auralite::ColorF::FromRgb(48, 110, 170))
-        .bg_pressed(auralite::ColorF::FromRgb(28, 70, 120));
+    g_load_btn->variant(auralite::ui::ButtonVariant::Primary);
   }
   if (g_status) {
+    g_status->color(auralite::ui::Theme::Active().text_muted);
     std::wstring status;
     if (g_cb.get_status) {
       g_cb.get_status(&status);
@@ -224,13 +211,13 @@ LRESULT CALLBACK AppsWndSubclass(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lpar
   if (msg == WM_ACTIVATE) {
     const UINT action = LOWORD(wparam);
     const BOOL minimized = HIWORD(wparam);
-    if (action == WA_INACTIVE && !minimized && !g_in_context_menu) {
+    if (action == WA_INACTIVE && !minimized && !IsShellPopupMenuOpen()) {
       if (GetTickCount() - g_apps_shown_tick >= 500) {
         PostMessageW(hwnd, kMsgAutoHide, 0, 0);
       }
     }
   } else if (msg == kMsgAutoHide) {
-    if (!g_in_context_menu && IsWindowVisible(hwnd)) {
+    if (!IsShellPopupMenuOpen() && IsWindowVisible(hwnd)) {
       if (GetTickCount() - g_apps_shown_tick >= 500) {
         HideAppsWindow();
       }
@@ -312,7 +299,12 @@ class AppsGrid : public auralite::ui::UserControl {
   void Paint(auralite::Canvas& canvas) override {
     const float w = bounds_.w;
     const float h = bounds_.h;
-    canvas.FillRect(bounds_, auralite::ColorF::FromRgb(14, 16, 20));
+    const auto& th = auralite::ui::Theme::Active();
+    canvas.FillRect(bounds_, th.window_bg);
+
+    // Clip icon cells to the grid viewport so scrolled rows cannot paint over the
+    // header Row (Column does not clip children to their bounds).
+    canvas.PushAxisAlignedClip(bounds_);
 
     ContentMetrics m = ComputeMetrics();
     const size_t count = ItemCount();
@@ -323,7 +315,7 @@ class AppsGrid : public auralite::ui::UserControl {
                                ? L"暂无常用应用，到「全部」右键加入常用"
                                : L"暂无应用，可点击「加载」刷新";
       canvas.DrawText(tip, R(bounds_.x + 40.f, bounds_.y + 24.f, w - 80.f, h - 48.f),
-                      auralite::ColorF::FromRgb(120, 130, 140), 14.f, L"Microsoft YaHei UI",
+                      th.text_muted, 14.f, th.font_ui.c_str(),
                       auralite::TextHAlign::Center);
     }
 
@@ -336,6 +328,7 @@ class AppsGrid : public auralite::ui::UserControl {
     }
 
     DrawScrollbar(canvas);
+    canvas.PopAxisAlignedClip();
   }
 
   void OnMouseDown(const auralite::ui::MouseEvent& event) override {
@@ -676,59 +669,56 @@ class AppsGrid : public auralite::ui::UserControl {
     if (!g_cb.item_at || !g_cb.item_at(static_cast<size_t>(index), &title, &path)) {
       return;
     }
-    HMENU menu = CreatePopupMenu();
-    AppendMenuW(menu, MF_STRING, kCmdOpen, L"打开");
-    const bool fav = g_cb.is_favorite && g_cb.is_favorite(path);
-    AppendMenuW(menu, MF_STRING | (fav ? MF_CHECKED : MF_UNCHECKED), kCmdFav, L"常用");
-    POINT pt = {x, y};
     HWND hwnd = g_window ? g_window->hwnd() : nullptr;
-    if (hwnd) {
-      ClientToScreen(hwnd, &pt);
+    if (!hwnd) {
+      return;
     }
-    g_in_context_menu = true;
-    const int cmd =
-        TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd, nullptr);
-    g_in_context_menu = false;
-    DestroyMenu(menu);
-    if (cmd == kCmdOpen) {
-      if (g_cb.on_launch) {
-        g_cb.on_launch(path);
-      }
-    } else if (cmd == kCmdFav) {
-      if (g_cb.on_toggle_favorite) {
-        g_cb.on_toggle_favorite(path);
-      }
-      const int count = static_cast<int>(ItemCount());
-      if (selected_ >= count) {
-        selected_ = count - 1;
-      }
-      ClampScroll();
-      SyncHeaderUi();
-      RequestRepaint();
-    }
+    POINT pt = {x, y};
+    ClientToScreen(hwnd, &pt);
+
+    const bool fav = g_cb.is_favorite && g_cb.is_favorite(path);
+    std::vector<ShellPopupItem> items;
+    items.push_back({L"打开", [path] {
+                       if (g_cb.on_launch) {
+                         g_cb.on_launch(path);
+                       }
+                     }});
+    items.push_back({fav ? L"取消常用" : L"加入常用", [this, path] {
+                       if (g_cb.on_toggle_favorite) {
+                         g_cb.on_toggle_favorite(path);
+                       }
+                       const int count = static_cast<int>(ItemCount());
+                       if (selected_ >= count) {
+                         selected_ = count - 1;
+                       }
+                       ClampScroll();
+                       SyncHeaderUi();
+                       RequestRepaint();
+                     }});
+    ShowShellPopupMenu(hwnd, pt, std::move(items));
   }
 
   void DrawScrollbar(auralite::Canvas& canvas) {
+    const auto& th = auralite::ui::Theme::Active();
     auralite::RectF track;
     ScrollTrackRect(&track);
-    canvas.FillRect(track, auralite::ColorF::FromRgb(28, 32, 38));
+    canvas.FillRect(track, th.scroll_track);
     auralite::RectF thumb;
     if (!ScrollThumbRect(&thumb)) {
       return;
     }
-    canvas.FillRect(thumb, scroll_drag_ ? auralite::ColorF::FromRgb(78, 86, 98)
-                                        : auralite::ColorF::FromRgb(52, 58, 68));
+    canvas.FillRect(thumb, scroll_drag_ ? th.border : th.scroll_thumb);
   }
 
   void DrawCell(auralite::Canvas& canvas, int index, const auralite::RectF& cell) {
+    const auto& th = auralite::ui::Theme::Active();
     const bool hot = (index == hover_);
     const bool sel = (index == selected_);
     if (hot || sel) {
-      canvas.FillRect(cell, sel ? auralite::ColorF::FromRgb(32, 58, 92)
-                                : auralite::ColorF::FromRgb(40, 48, 58));
+      canvas.FillRect(cell, sel ? th.accent_soft : th.surface_alt);
     }
     if (sel) {
-      canvas.DrawRect(cell, auralite::ColorF::FromRgb(70, 140, 220));
+      canvas.DrawRect(cell, th.border_focus);
     }
 
     std::wstring title;
@@ -745,15 +735,14 @@ class AppsGrid : public auralite::ui::UserControl {
                                static_cast<float>(kIconSize)));
     } else {
       canvas.FillRect(R(ix, iy, static_cast<float>(kIconSize), static_cast<float>(kIconSize)),
-                      auralite::ColorF::FromRgb(40, 44, 52));
+                      th.surface_alt);
     }
 
     const float text_top = cell.y + 8.f + kIconSize + 4.f;
     const float text_h = (std::max)(16.f, cell.y + cell.h - text_top - 4.f);
     canvas.DrawText(title, R(cell.x + 4.f, text_top, cell.w - 8.f, text_h),
-                    sel ? auralite::ColorF::FromRgb(230, 238, 248)
-                        : auralite::ColorF::FromRgb(200, 210, 220),
-                    10.f, L"Microsoft YaHei UI", auralite::TextHAlign::Center);
+                    sel ? th.text : th.text_muted,
+                    10.f, th.font_ui.c_str(), auralite::TextHAlign::Center);
   }
 
   int scroll_y_ = 0;
@@ -816,10 +805,18 @@ void EnsureWindow(bool force_recreate) {
   auto root = std::make_unique<auralite::ui::Column>();
   root->padding(0.f).spacing(0.f).fill_width().fill_height();
 
-  auto* header = new auralite::ui::Row();
+  class HeaderBar : public auralite::ui::Row {
+   public:
+    void Paint(auralite::Canvas& canvas) override {
+      canvas.FillRect(bounds(), auralite::ui::Theme::Active().window_bg);
+      auralite::ui::Row::Paint(canvas);
+    }
+  };
+
+  auto* header = new HeaderBar();
   header->padding(24.f, 12.f, 24.f, 12.f)
       .spacing(8.f)
-      .child_align(auralite::ui::Align::Center)
+      .v_align(auralite::ui::Align::Center)
       .fill_width()
       .fixed_height(static_cast<float>(kHeaderH));
 
@@ -831,7 +828,6 @@ void EnsureWindow(bool force_recreate) {
   g_status = new auralite::ui::Label();
   g_status->text(L"")
       .font_size(13.f)
-      .color(auralite::ColorF::FromRgb(150, 160, 170))
       .align(auralite::ui::TextAlign::Right)
       .fill_width()
       .weight(1.f)
