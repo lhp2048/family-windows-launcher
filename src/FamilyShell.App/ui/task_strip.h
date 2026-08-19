@@ -18,7 +18,7 @@ struct TaskStripCallbacks {
 void InitAuraRuntime();
 void ShutdownAuraRuntime();
 
-// Show or hide the bottom AuraLite task strip.
+// Show or hide the bottom MxUI task strip.
 void ShowTaskStrip(int screen_w, int screen_h, int strip_h, const TaskStripCallbacks& cb);
 void HideTaskStrip();
 bool IsTaskStripVisible();

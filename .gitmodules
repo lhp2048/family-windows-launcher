@@ -1,4 +1,4 @@
-[submodule "3rd-party/AuraLite"]
-	path = 3rd-party/AuraLite
-	url = https://github.com/lhp2048/AuraLite.git
+[submodule "3rd-party/MxUI"]
+	path = 3rd-party/MxUI
+	url = git@github.com:lhp2048/MxUI.git
 	branch = master

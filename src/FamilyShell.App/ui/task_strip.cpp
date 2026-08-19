@@ -1,6 +1,7 @@
 #include "ui/task_strip.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <memory>
 #include <string>
@@ -8,11 +9,11 @@
 
 #include <commctrl.h>
 
-#include "auralite/async/awaiters.h"
-#include "auralite/canvas.h"
-#include "auralite/ui/node.h"
-#include "auralite/ui/theme.h"
-#include "auralite/ui/window.h"
+#include "mx/async/awaiters.h"
+#include "mx/canvas.h"
+#include "mx/ui/node.h"
+#include "mx/ui/theme.h"
+#include "mx/ui/window.h"
 #include "base/at_exit.h"
 #include "message_framework/message_loop.h"
 #include "message_framework/task.h"
@@ -37,22 +38,51 @@ constexpr UINT_PTR kStripSubclassId = 43;
 constexpr UINT_PTR kStripTimerId = 1;
 
 TaskStripCallbacks g_callbacks = {};
-std::unique_ptr<auralite::ui::Window> g_strip_window;
+std::unique_ptr<mx::ui::Window> g_strip_window;
 class TaskStripPanel;
 TaskStripPanel* g_strip_panel = nullptr;
 bool g_aura_inited = false;
 base::AtExitManager* g_at_exit = nullptr;
 
-auralite::RectF R(float x, float y, float w, float h) {
-  return auralite::RectF{x, y, w, h};
+mx::RectF R(float x, float y, float w, float h) {
+  return mx::RectF{x, y, w, h};
 }
 
-bool Contains(const auralite::RectF& r, float x, float y) {
+float MonitorDpiAt(int x, int y) {
+  POINT pt = {x, y};
+  HMONITOR mon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
+  using GetDpiForMonitorFn = HRESULT(WINAPI*)(HMONITOR, int, UINT*, UINT*);
+  static GetDpiForMonitorFn fn = nullptr;
+  static bool looked_up = false;
+  if (!looked_up) {
+    looked_up = true;
+    HMODULE shcore = LoadLibraryW(L"Shcore.dll");
+    if (shcore) {
+      fn = reinterpret_cast<GetDpiForMonitorFn>(
+          GetProcAddress(shcore, "GetDpiForMonitor"));
+    }
+  }
+  UINT dpi_x = 96;
+  UINT dpi_y = 96;
+  // MDT_EFFECTIVE_DPI == 0
+  if (fn && SUCCEEDED(fn(mon, 0, &dpi_x, &dpi_y)) && dpi_x > 0) {
+    return static_cast<float>(dpi_x);
+  }
+  return mx::kDipDpi;
+}
+
+int PxToCreateDip(int px, float dpi) {
+  return (std::max)(
+      1, static_cast<int>(std::ceil(
+             mx::DipFromPx(static_cast<float>((std::max)(1, px)), dpi))));
+}
+
+bool Contains(const mx::RectF& r, float x, float y) {
   return x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h;
 }
 
 const wchar_t* UiFace() {
-  return auralite::ui::Theme::Active().font_ui.c_str();
+  return mx::ui::Theme::Active().font_ui.c_str();
 }
 
 int ChipSideFromH(int strip_h) {
@@ -60,7 +90,7 @@ int ChipSideFromH(int strip_h) {
   return side > 20 ? side : strip_h;
 }
 
-auralite::RectF ChipRectAt(int chip, int strip_h) {
+mx::RectF ChipRectAt(int chip, int strip_h) {
   const int side = ChipSideFromH(strip_h);
   const int y = (strip_h - side) / 2;
   const int x = kChipPad + chip * (side + kChipGap);
@@ -139,7 +169,7 @@ LRESULT CALLBACK StripWndSubclass(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lpa
   return DefSubclassProc(hwnd, msg, wparam, lparam);
 }
 
-class TaskStripPanel : public auralite::ui::Node {
+class TaskStripPanel : public mx::ui::Node {
  public:
   explicit TaskStripPanel(int strip_h) : strip_h_(strip_h) {
     fill_width().fill_height();
@@ -153,11 +183,11 @@ class TaskStripPanel : public auralite::ui::Node {
 
   void SetStripHeight(int strip_h) { strip_h_ = strip_h; }
 
-  auralite::ui::SizeF Measure(float max_w, float max_h) override {
+  mx::ui::SizeF Measure(float max_w, float max_h) override {
     return ResolveSize(max_w, max_h, max_w, max_h);
   }
 
-  void Paint(auralite::Canvas& canvas) override {
+  void Paint(mx::Canvas& canvas) override {
     const float w = bounds_.w;
     const float h = bounds_.h > 0.f ? bounds_.h : static_cast<float>(strip_h_);
     strip_h_ = static_cast<int>(h);
@@ -170,7 +200,7 @@ class TaskStripPanel : public auralite::ui::Node {
     const int body_w = (std::max)(10, (12 * scale) / 100);
     const int body_h = (std::max)(12, (15 * scale) / 100);
 
-    const auto& th = auralite::ui::Theme::Active();
+    const auto& th = mx::ui::Theme::Active();
     canvas.FillRect(bounds_, th.window_bg);
     canvas.FillRect(R(bounds_.x, bounds_.y, w, 1.f), th.divider);
 
@@ -240,12 +270,12 @@ class TaskStripPanel : public auralite::ui::Node {
                     R(bounds_.x + clock_left, bounds_.y + 2.f, static_cast<float>(clock_w),
                       static_cast<float>(top_h - 2)),
                     th.text, static_cast<float>(clock_font_px),
-                    UiFace(), auralite::TextHAlign::Center);
+                    UiFace(), mx::TextHAlign::Center);
     canvas.DrawText(line2,
                     R(bounds_.x + clock_left, bounds_.y + top_h - 1.f, static_cast<float>(clock_w),
                       static_cast<float>(bot_h)),
                     th.text_muted, static_cast<float>(date_font_px),
-                    UiFace(), auralite::TextHAlign::Center);
+                    UiFace(), mx::TextHAlign::Center);
 
     if (present) {
       const int pct_h = bat_font_px + 2;
@@ -261,11 +291,11 @@ class TaskStripPanel : public auralite::ui::Node {
                       R(bounds_.x + col_left, bounds_.y + strip_h_ - pct_h - 2.f,
                         static_cast<float>(battery_col_w), static_cast<float>(pct_h)),
                       charging ? th.warning : th.text_muted,
-                      static_cast<float>(bat_font_px), UiFace(), auralite::TextHAlign::Center);
+                      static_cast<float>(bat_font_px), UiFace(), mx::TextHAlign::Center);
 
-      const auralite::ColorF frame = charging ? th.warning : th.text_muted;
-      const auralite::ColorF fill_c = th.glyph;
-      const auralite::ColorF hole = th.window_bg;
+      const mx::ColorF frame = charging ? th.warning : th.text_muted;
+      const mx::ColorF fill_c = th.glyph;
+      const mx::ColorF hole = th.window_bg;
       const int cap_h = (std::max)(2, scale / 50);
       const int body_top = by + cap_h;
       canvas.FillRect(R(bounds_.x + bx + body_w / 4.f, bounds_.y + by, body_w / 2.f,
@@ -289,12 +319,12 @@ class TaskStripPanel : public auralite::ui::Node {
     }
   }
 
-  void OnMouseDown(const auralite::ui::MouseEvent& event) override {
-    if (event.button == auralite::ui::MouseButton::Right) {
+  void OnMouseDown(const mx::ui::MouseEvent& event) override {
+    if (event.button == mx::ui::MouseButton::Right) {
       ShowStripContextMenu();
       return;
     }
-    if (event.button != auralite::ui::MouseButton::Left) {
+    if (event.button != mx::ui::MouseButton::Left) {
       return;
     }
     pressed_chip_ = HitChip(event.x - bounds_.x, event.y - bounds_.y);
@@ -304,14 +334,14 @@ class TaskStripPanel : public auralite::ui::Node {
     }
   }
 
-  void OnMouseUp(const auralite::ui::MouseEvent&) override {
+  void OnMouseUp(const mx::ui::MouseEvent&) override {
     if (pressed_chip_ != -1) {
       pressed_chip_ = -1;
       RequestRepaint();
     }
   }
 
-  void OnMouseMove(const auralite::ui::MouseEvent& event) override {
+  void OnMouseMove(const mx::ui::MouseEvent& event) override {
     const int hot = HitChip(event.x - bounds_.x, event.y - bounds_.y);
     if (hot != hot_chip_) {
       hot_chip_ = hot;
@@ -319,7 +349,7 @@ class TaskStripPanel : public auralite::ui::Node {
     }
   }
 
-  void OnMouseLeave(const auralite::ui::MouseEvent&) override {
+  void OnMouseLeave(const mx::ui::MouseEvent&) override {
     if (hot_chip_ != -1) {
       hot_chip_ = -1;
       RequestRepaint();
@@ -396,12 +426,12 @@ class TaskStripPanel : public auralite::ui::Node {
     return -1;
   }
 
-  void DrawChip(auralite::Canvas& canvas, int chip, int strip_h) {
-    auralite::RectF r = ChipRectAt(chip, strip_h);
+  void DrawChip(mx::Canvas& canvas, int chip, int strip_h) {
+    mx::RectF r = ChipRectAt(chip, strip_h);
     r.x += bounds_.x;
     r.y += bounds_.y;
-    const auto& th = auralite::ui::Theme::Active();
-    auralite::ColorF fill = th.surface_alt;
+    const auto& th = mx::ui::Theme::Active();
+    mx::ColorF fill = th.surface_alt;
     if (pressed_chip_ == chip) {
       fill = th.accent;
     } else if (hot_chip_ == chip) {
@@ -412,7 +442,7 @@ class TaskStripPanel : public auralite::ui::Node {
     const int icon_px = (std::max)(16, static_cast<int>(r.h) * 11 / 20);
     canvas.DrawText(label, r, th.text,
                     static_cast<float>(icon_px), L"Segoe MDL2 Assets",
-                    auralite::TextHAlign::Center);
+                    mx::TextHAlign::Center);
   }
 
   int strip_h_ = 48;
@@ -427,9 +457,9 @@ void InitAuraRuntime() {
     return;
   }
   g_at_exit = new base::AtExitManager();
-  auralite::ui::Theme::RegisterBuiltInLight();
-  auralite::ui::Theme::RegisterBuiltInDark();
-  auralite::ui::Theme::SetActive("dark");
+  mx::ui::Theme::RegisterBuiltInLight();
+  mx::ui::Theme::RegisterBuiltInDark();
+  mx::ui::Theme::SetActive("dark");
   g_aura_inited = true;
 }
 
@@ -443,7 +473,7 @@ void ShutdownAuraRuntime() {
 }
 
 void ShowTaskStrip(int screen_w, int screen_h, int strip_h, const TaskStripCallbacks& cb) {
-  auralite::async::EnsureUiProxy();
+  mx::async::EnsureUiProxy();
   InitAuraRuntime();
   g_callbacks = cb;
 
@@ -471,9 +501,15 @@ void ShowTaskStrip(int screen_w, int screen_h, int strip_h, const TaskStripCallb
     return;
   }
 
-  g_strip_window = std::make_unique<auralite::ui::Window>();
+  // screen_w / strip_h are physical px (GetSystemMetrics / taskbar measure).
+  // Window::Create expects DIP sizes.
+  const float dpi = MonitorDpiAt(x, y);
+  const int w_dip = PxToCreateDip(screen_w, dpi);
+  const int h_dip = PxToCreateDip(strip_h, dpi);
+
+  g_strip_window = std::make_unique<mx::ui::Window>();
   g_strip_window->set_quit_on_close(false);
-  if (!g_strip_window->Create(L"Family Shell Strip", screen_w, strip_h)) {
+  if (!g_strip_window->Create(L"Family Shell Strip", w_dip, h_dip)) {
     g_strip_window.reset();
     return;
   }

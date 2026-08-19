@@ -37,26 +37,26 @@
     <IntDir>$(SolutionDir)build\obj\FamilyShell.App\$(Configuration)\</IntDir>
   </PropertyGroup>
   <PropertyGroup>
-    <AuraLiteRoot>$([System.IO.Path]::GetFullPath('$(ProjectDir)..\..\3rd-party\AuraLite\'))</AuraLiteRoot>
+    <MxUIRoot>$([System.IO.Path]::GetFullPath('$(ProjectDir)..\..\3rd-party\MxUI\'))</MxUIRoot>
     <FamilyShellSrcRoot>$([System.IO.Path]::GetFullPath('$(ProjectDir)..\'))</FamilyShellSrcRoot>
   </PropertyGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
     <ClCompile>
       <WarningLevel>Level3</WarningLevel>
       <SDLCheck>true</SDLCheck>
-      <!-- No WIN32_LEAN_AND_MEAN: AuraLite needs fuller Win32 headers. ConformanceMode off to match AuraLite. -->
-      <PreprocessorDefinitions>NOMINMAX;WINVER=0x0601;_WIN32_WINNT=0x0601;AURALITE_STATIC;_DEBUG;_WINDOWS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <!-- No WIN32_LEAN_AND_MEAN: MxUI needs fuller Win32 headers. ConformanceMode off to match MxUI. -->
+      <PreprocessorDefinitions>NOMINMAX;WINVER=0x0601;_WIN32_WINNT=0x0601;MXUI_STATIC;_DEBUG;_WINDOWS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>false</ConformanceMode>
       <LanguageStandard>stdcpp20</LanguageStandard>
-      <AdditionalIncludeDirectories>$(ProjectDir);$(FamilyShellSrcRoot)FamilyShell.Core\include;$(AuraLiteRoot);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(ProjectDir);$(FamilyShellSrcRoot)FamilyShell.Core\include;$(MxUIRoot);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <AdditionalOptions>/utf-8 /wd4828 %(AdditionalOptions)</AdditionalOptions>
       <RuntimeLibrary>MultiThreadedDebugDLL</RuntimeLibrary>
     </ClCompile>
     <Link>
       <SubSystem>Windows</SubSystem>
-      <!-- Do not add AuraLite.UILegacy.lib. New UI is AuraLite.UI.lib (auralite::ui). -->
-      <AdditionalDependencies>FamilyShell.Core.lib;AuraLite.UI.lib;AuraLite.Base.lib;auralite_d2d.lib;yaml-cppd.lib;d2d1.lib;dwrite.lib;windowscodecs.lib;bcrypt.lib;shell32.lib;shcore.lib;comdlg32.lib;gdi32.lib;user32.lib;advapi32.lib;comctl32.lib;ole32.lib;oleaut32.lib;uuid.lib;shlwapi.lib;imm32.lib;dwmapi.lib;uxtheme.lib;UIAutomationCore.lib;%(AdditionalDependencies)</AdditionalDependencies>
-      <AdditionalLibraryDirectories>$(FamilyShellSrcRoot)build\$(Configuration);$(AuraLiteRoot)lib\$(Platform)\$(Configuration);%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <!-- Do not add Mx.UILegacy.lib. New UI is Mx.UI.lib (mx::ui). -->
+      <AdditionalDependencies>FamilyShell.Core.lib;Mx.UI.lib;Mx.Base.lib;mx_d2d.lib;yaml-cppd.lib;d2d1.lib;dwrite.lib;windowscodecs.lib;bcrypt.lib;shell32.lib;shcore.lib;comdlg32.lib;gdi32.lib;user32.lib;advapi32.lib;comctl32.lib;ole32.lib;oleaut32.lib;uuid.lib;shlwapi.lib;imm32.lib;dwmapi.lib;uxtheme.lib;UIAutomationCore.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalLibraryDirectories>$(FamilyShellSrcRoot)build\$(Configuration);$(MxUIRoot)lib\$(Platform)\$(Configuration);%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
     </Link>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
@@ -65,10 +65,10 @@
       <FunctionLevelLinking>true</FunctionLevelLinking>
       <IntrinsicFunctions>true</IntrinsicFunctions>
       <SDLCheck>true</SDLCheck>
-      <PreprocessorDefinitions>NOMINMAX;WINVER=0x0601;_WIN32_WINNT=0x0601;AURALITE_STATIC;NDEBUG;_WINDOWS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>NOMINMAX;WINVER=0x0601;_WIN32_WINNT=0x0601;MXUI_STATIC;NDEBUG;_WINDOWS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>false</ConformanceMode>
       <LanguageStandard>stdcpp20</LanguageStandard>
-      <AdditionalIncludeDirectories>$(ProjectDir);$(FamilyShellSrcRoot)FamilyShell.Core\include;$(AuraLiteRoot);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(ProjectDir);$(FamilyShellSrcRoot)FamilyShell.Core\include;$(MxUIRoot);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <AdditionalOptions>/utf-8 /wd4828 %(AdditionalOptions)</AdditionalOptions>
       <RuntimeLibrary>MultiThreadedDLL</RuntimeLibrary>
     </ClCompile>
@@ -76,9 +76,9 @@
       <SubSystem>Windows</SubSystem>
       <EnableCOMDATFolding>true</EnableCOMDATFolding>
       <OptimizeReferences>true</OptimizeReferences>
-      <!-- Do not add AuraLite.UILegacy.lib. New UI is AuraLite.UI.lib (auralite::ui). -->
-      <AdditionalDependencies>FamilyShell.Core.lib;AuraLite.UI.lib;AuraLite.Base.lib;auralite_d2d.lib;yaml-cpp.lib;d2d1.lib;dwrite.lib;windowscodecs.lib;bcrypt.lib;shell32.lib;shcore.lib;comdlg32.lib;gdi32.lib;user32.lib;advapi32.lib;comctl32.lib;ole32.lib;oleaut32.lib;uuid.lib;shlwapi.lib;imm32.lib;dwmapi.lib;uxtheme.lib;UIAutomationCore.lib;%(AdditionalDependencies)</AdditionalDependencies>
-      <AdditionalLibraryDirectories>$(FamilyShellSrcRoot)build\$(Configuration);$(AuraLiteRoot)lib\$(Platform)\$(Configuration);%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <!-- Do not add Mx.UILegacy.lib. New UI is Mx.UI.lib (mx::ui). -->
+      <AdditionalDependencies>FamilyShell.Core.lib;Mx.UI.lib;Mx.Base.lib;mx_d2d.lib;yaml-cpp.lib;d2d1.lib;dwrite.lib;windowscodecs.lib;bcrypt.lib;shell32.lib;shcore.lib;comdlg32.lib;gdi32.lib;user32.lib;advapi32.lib;comctl32.lib;ole32.lib;oleaut32.lib;uuid.lib;shlwapi.lib;imm32.lib;dwmapi.lib;uxtheme.lib;UIAutomationCore.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalLibraryDirectories>$(FamilyShellSrcRoot)build\$(Configuration);$(MxUIRoot)lib\$(Platform)\$(Configuration);%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>

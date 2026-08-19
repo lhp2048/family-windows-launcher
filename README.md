@@ -12,6 +12,7 @@ Windows 桌面替代 / 启动台（v1：普通模式，保留 explorer）。
 | `prototype/` | HTML 交互原型 |
 | `src/FamilyShell.Core/` | 配置 / 密码 / Win32 桌面控制 |
 | `src/FamilyShell.App/` | Win32 启动台宿主（可运行） |
+| `3rd-party/MxUI/` | UI 库（submodule，https://github.com/lhp2048/MxUI） |
 | `scripts/build.ps1` | MSBuild 编译 |
 | `scripts/open_vs.ps1` | 打开解决方案 |
 
@@ -28,7 +29,7 @@ cd family-windows-launcher
 .\src\build\Debug\FamilyShell.App.exe
 ```
 
-`3rd-party/AuraLite` 为 submodule（https://github.com/lhp2048/AuraLite.git）。若已克隆未拉子模块：`git submodule update --init --recursive`。
+`3rd-party/MxUI` 为 submodule（https://github.com/lhp2048/MxUI.git）。若已克隆未拉子模块：`git submodule update --init --recursive`。
 
 或 `.\scripts\open_vs.ps1` 后在 IDE 中生成。
 

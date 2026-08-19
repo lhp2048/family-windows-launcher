@@ -2,29 +2,29 @@
 
 > **For agentic workers:** Implement task-by-task. Steps use checkbox syntax.
 
-**Goal:** Add AuraLite `UserControl` and refactor Family Shell apps window to Column + Button header + UserControl grid.
+**Goal:** Add MxUI `UserControl` and refactor Family Shell apps window to Column + Button header + UserControl grid.
 
 **Architecture:** Library provides empty fill host; Shell subclasses it for adaptive icon grid. Header uses stock Button/Label.
 
-**Tech Stack:** C++20 `auralite::ui`, FamilyShell.App Win32.
+**Tech Stack:** C++20 `mx::ui`, FamilyShell.App Win32.
 
 ## Global Constraints
 
-- AuraLite UI is C++20; Shell App already C++20.
+- MxUI UI is C++20; Shell App already C++20.
 - Do not use VirtualList for app icons.
 - Keep `apps_window.h` public API unchanged.
 
 ---
 
-### Task 1: UserControl in AuraLite
+### Task 1: UserControl in MxUI
 
 **Files:**
-- Create: `auralite/ui/user_control.h`, `user_control.cpp`
+- Create: `mx/ui/user_control.h`, `user_control.cpp`
 - Modify: `CMakeLists.txt`, `dsl.h`, `factory.cpp` (optional YAML `UserControl`)
 
 - [ ] Add `UserControl` with fill defaults + paint/mouse/key hooks + `wants_mouse_wheel`
 - [ ] Wire CMake + DSL `UserControl()`
-- [ ] Rebuild `AuraLite::UI` Debug|x64
+- [ ] Rebuild `MxUI::UI` Debug|x64
 
 ### Task 2: Apps window refactor
 

@@ -20,7 +20,7 @@ enum class ShellPopupAlign {
   BottomLeft = 1,
 };
 
-// AuraLite PopupHost dark flat menu (replaces TrackPopupMenu).
+// MxUI PopupHost dark flat menu (replaces TrackPopupMenu).
 // |screen_pt| should be cursor/screen coords (e.g. GetCursorPos).
 void ShowShellPopupMenu(HWND owner, POINT screen_pt,
                         std::vector<ShellPopupItem> items,

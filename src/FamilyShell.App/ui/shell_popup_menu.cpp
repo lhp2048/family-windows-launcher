@@ -3,56 +3,56 @@
 #include <algorithm>
 #include <memory>
 
-#include "auralite/canvas.h"
-#include "auralite/ui/button.h"
-#include "auralite/ui/column.h"
-#include "auralite/ui/popup_host.h"
-#include "auralite/ui/theme.h"
+#include "mx/canvas.h"
+#include "mx/ui/button.h"
+#include "mx/ui/column.h"
+#include "mx/ui/popup_host.h"
+#include "mx/ui/theme.h"
 
 namespace family_shell {
 namespace ui {
 namespace {
 
-auralite::ui::PopupHost g_popup;
+mx::ui::PopupHost g_popup;
 
-class MenuSeparator : public auralite::ui::Node {
+class MenuSeparator : public mx::ui::Node {
  public:
   MenuSeparator() {
     fill_width();
     fixed_height(9.f);
   }
 
-  auralite::ui::SizeF Measure(float max_w, float max_h) override {
+  mx::ui::SizeF Measure(float max_w, float max_h) override {
     return ResolveSize(max_w, max_h, max_w, 9.f);
   }
 
-  void Paint(auralite::Canvas& canvas) override {
+  void Paint(mx::Canvas& canvas) override {
     if (!visible()) {
       return;
     }
-    const auto& t = auralite::ui::Theme::Active();
+    const auto& t = mx::ui::Theme::Active();
     const float y = bounds().y + bounds().h * 0.5f - 0.5f;
     const float x = bounds().x + 8.f;
     const float w = (std::max)(0.f, bounds().w - 16.f);
-    canvas.FillRect(auralite::RectF{x, y, w, 1.f}, t.divider);
+    canvas.FillRect(mx::RectF{x, y, w, 1.f}, t.divider);
   }
 };
 
-std::unique_ptr<auralite::ui::Node> MakeSeparator() {
-  return std::unique_ptr<auralite::ui::Node>(new MenuSeparator());
+std::unique_ptr<mx::ui::Node> MakeSeparator() {
+  return std::unique_ptr<mx::ui::Node>(new MenuSeparator());
 }
 
-std::unique_ptr<auralite::ui::Button> MakeItem(const std::wstring& label,
+std::unique_ptr<mx::ui::Button> MakeItem(const std::wstring& label,
                                               std::function<void()> on_click) {
-  auto* btn = new auralite::ui::Button();
+  auto* btn = new mx::ui::Button();
   btn->text(label)
       .font_size(13.f)
-      .text_align(auralite::TextHAlign::Left)
+      .text_align(mx::TextHAlign::Left)
       .corner_radius(4.f)
-      .variant(auralite::ui::ButtonVariant::Secondary)
+      .variant(mx::ui::ButtonVariant::Secondary)
       .on_click(g_popup.WrapDismiss(std::move(on_click)));
   btn->fill_width().fixed_height(28.f);
-  return std::unique_ptr<auralite::ui::Button>(btn);
+  return std::unique_ptr<mx::ui::Button>(btn);
 }
 
 }  // namespace
@@ -64,12 +64,12 @@ void ShowShellPopupMenu(HWND owner, POINT screen_pt,
     return;
   }
 
-  auto root = std::make_unique<auralite::ui::Column>();
+  auto root = std::make_unique<mx::ui::Column>();
   root->padding(4.f)
       .spacing(0.f)
       .fixed_width(200.f)
       .hug_height()
-      .bg(auralite::ui::Theme::Active().surface);
+      .bg(mx::ui::Theme::Active().surface);
 
   for (auto& item : items) {
     if (item.separator) {
@@ -86,9 +86,9 @@ void ShowShellPopupMenu(HWND owner, POINT screen_pt,
     return;
   }
 
-  auralite::ui::PopupShowOptions opts;
+  mx::ui::PopupShowOptions opts;
   if (align == ShellPopupAlign::BottomLeft) {
-    opts.placement = auralite::ui::PopupPlacement::kBottomLeftAtPoint;
+    opts.placement = mx::ui::PopupPlacement::kBottomLeftAtPoint;
     // Custom task strip sits outside the work area; clamp to full monitor.
     opts.clamp_to_monitor = true;
   }
