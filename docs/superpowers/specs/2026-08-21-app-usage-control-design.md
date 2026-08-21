@@ -2,7 +2,10 @@
 
 **日期:** 2026-08-21  
 **状态:** 已定稿  
-**原型:** `canvases/app-usage-control-prototype.canvas.tsx`（Cursor 工程 canvases 目录）
+**原型:**  
+- 管控设置：`canvases/app-usage-settings-prototype.canvas.tsx`  
+- 运行时蒙版/拦截：`canvases/app-usage-control-prototype.canvas.tsx`  
+（均在 Cursor 工程 canvases 目录）
 
 ## 1. 目标
 
@@ -40,7 +43,11 @@
 - `name`：显示名  
 - `enabled`：是否生效  
 - `dailyLimitMinutes`：日限额  
-- `timeWindows`：可用时段（如 `08:00–20:00`；可多段，首版至少一段或「全天」）  
+- `timeWindows`：**可用时段列表（可多段）**  
+  - 每项：`start` / `end`（本地 `HH:mm`，闭开或闭闭约定实现时定一种）  
+  - 空列表视为「全天可用」  
+  - 当前时刻落在**任一**时段内即算「在可用时段」；都不在则按不在时段锁定（仍受日限额约束）  
+  - 示例：`[{08:00–12:00}, {14:00–18:00}, {19:00–21:00}]`  
 - `meterMode`：`foreground` | `process`（空则用全局默认）  
 - `boundAppIds`：绑定的应用标识列表（稳定 id，建议基于规范化 exe 路径）
 
