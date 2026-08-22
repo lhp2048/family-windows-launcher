@@ -3,11 +3,7 @@
 #include <algorithm>
 #include <memory>
 
-#include "mx/canvas.h"
-#include "mx/ui/button.h"
-#include "mx/ui/column.h"
-#include "mx/ui/popup_host.h"
-#include "mx/ui/theme.h"
+#include "mx/ui.h"
 
 namespace family_shell {
 namespace ui {
@@ -43,7 +39,7 @@ std::unique_ptr<mx::ui::Node> MakeSeparator() {
 }
 
 std::unique_ptr<mx::ui::Button> MakeItem(const std::wstring& label,
-                                              std::function<void()> on_click) {
+                                        std::function<void()> on_click) {
   auto* btn = new mx::ui::Button();
   btn->text(label)
       .font_size(13.f)
@@ -93,13 +89,19 @@ void ShowShellPopupMenu(HWND owner, POINT screen_pt,
     opts.clamp_to_monitor = true;
   }
 
-  SetForegroundWindow(owner);
+  // Do not SetForegroundWindow(owner) first — that toggles WM_NCACTIVATE and
+  // flashes the hidden system caption on frameless hosts. PopupHost activates
+  // the menu HWND itself.
   g_popup.Show(owner, screen_pt, std::move(root), opts);
 }
 
 bool IsShellPopupMenuOpen() { return g_popup.is_open(); }
 
-void DismissShellPopupMenu() { g_popup.Dismiss(); }
+void DismissShellPopupMenu() {
+  if (g_popup.is_open()) {
+    g_popup.Dismiss();
+  }
+}
 
 }  // namespace ui
 }  // namespace family_shell

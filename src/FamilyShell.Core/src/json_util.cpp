@@ -6,6 +6,8 @@
 #include <rapidjson/prettywriter.h>
 #include <rapidjson/stringbuffer.h>
 
+#include <cstdio>
+#include <cstring>
 #include <string>
 
 namespace family_shell {
@@ -101,6 +103,256 @@ JsonValue MakeShortcutArray(const std::vector<ShortcutEntry>& items, JsonAllocat
   return arr;
 }
 
+int ParseHhMmToMinutes(const char* s) {
+  if (!s || std::strlen(s) < 4) {
+    return 0;
+  }
+  int h = 0;
+  int m = 0;
+  if (sscanf_s(s, "%d:%d", &h, &m) != 2) {
+    return 0;
+  }
+  if (h < 0) {
+    h = 0;
+  }
+  if (h > 24) {
+    h = 24;
+  }
+  if (m < 0) {
+    m = 0;
+  }
+  if (m > 59) {
+    m = 59;
+  }
+  int total = h * 60 + m;
+  if (total > 24 * 60) {
+    total = 24 * 60;
+  }
+  return total;
+}
+
+std::string MinutesToHhMm(int minutes) {
+  if (minutes < 0) {
+    minutes = 0;
+  }
+  if (minutes > 24 * 60) {
+    minutes = 24 * 60;
+  }
+  char buf[8];
+  sprintf_s(buf, "%02d:%02d", minutes / 60, minutes % 60);
+  return std::string(buf);
+}
+
+void ParseUsageControl(const JsonValue& root, UsageControlConfig* out) {
+  if (!out || !root.IsObject()) {
+    return;
+  }
+  ReadStringMember(root, "defaultMeter", &out->defaultMeter);
+  if (out->defaultMeter != "foreground" && out->defaultMeter != "process") {
+    out->defaultMeter = "foreground";
+  }
+
+  if (root.HasMember("policies") && root["policies"].IsArray()) {
+    const JsonValue& arr = root["policies"];
+    for (rapidjson::SizeType i = 0; i < arr.Size(); ++i) {
+      const JsonValue& item = arr[i];
+      if (!item.IsObject()) {
+        continue;
+      }
+      UsagePolicy p;
+      ReadStringMember(item, "id", &p.id);
+      if (item.HasMember("name") && item["name"].IsString()) {
+        p.name = Widen(item["name"].GetString());
+      }
+      if (item.HasMember("dailyLimitMinutes") && item["dailyLimitMinutes"].IsInt()) {
+        p.dailyLimitMinutes = item["dailyLimitMinutes"].GetInt();
+      }
+      ReadStringMember(item, "meterMode", &p.meterMode);
+      if (item.HasMember("windows") && item["windows"].IsArray()) {
+        const JsonValue& wa = item["windows"];
+        for (rapidjson::SizeType j = 0; j < wa.Size(); ++j) {
+          const JsonValue& w = wa[j];
+          if (!w.IsObject()) {
+            continue;
+          }
+          UsageTimeWindow tw;
+          if (w.HasMember("start") && w["start"].IsString()) {
+            tw.startMinutes = ParseHhMmToMinutes(w["start"].GetString());
+          }
+          if (w.HasMember("end") && w["end"].IsString()) {
+            tw.endMinutes = ParseHhMmToMinutes(w["end"].GetString());
+          }
+          p.windows.push_back(tw);
+        }
+      }
+      if (!p.id.empty()) {
+        out->policies.push_back(p);
+      }
+    }
+  }
+
+  if (root.HasMember("bindings") && root["bindings"].IsArray()) {
+    const JsonValue& arr = root["bindings"];
+    for (rapidjson::SizeType i = 0; i < arr.Size(); ++i) {
+      const JsonValue& item = arr[i];
+      if (!item.IsObject()) {
+        continue;
+      }
+      UsageBinding b;
+      ReadStringMember(item, "appId", &b.appId);
+      ReadStringMember(item, "policyId", &b.policyId);
+      ReadBoolMember(item, "enabled", &b.enabled);
+      if (!b.appId.empty() && !b.policyId.empty()) {
+        out->bindings.push_back(b);
+      }
+    }
+  }
+
+  if (root.HasMember("dayStats") && root["dayStats"].IsArray()) {
+    const JsonValue& arr = root["dayStats"];
+    for (rapidjson::SizeType i = 0; i < arr.Size(); ++i) {
+      const JsonValue& item = arr[i];
+      if (!item.IsObject()) {
+        continue;
+      }
+      UsageDayStat s;
+      ReadStringMember(item, "appId", &s.appId);
+      ReadStringMember(item, "day", &s.day);
+      if (item.HasMember("usedMinutes") && item["usedMinutes"].IsInt()) {
+        s.usedMinutes = item["usedMinutes"].GetInt();
+      }
+      if (item.HasMember("bonusMinutes") && item["bonusMinutes"].IsInt()) {
+        s.bonusMinutes = item["bonusMinutes"].GetInt();
+      }
+      if (item.HasMember("tempAccessUntilMinutes") && item["tempAccessUntilMinutes"].IsInt()) {
+        s.tempAccessUntilMinutes = item["tempAccessUntilMinutes"].GetInt();
+      }
+      if (!s.appId.empty() && !s.day.empty()) {
+        out->dayStats.push_back(s);
+      }
+    }
+  }
+
+  if (root.HasMember("catalog") && root["catalog"].IsArray()) {
+    const JsonValue& arr = root["catalog"];
+    for (rapidjson::SizeType i = 0; i < arr.Size(); ++i) {
+      const JsonValue& item = arr[i];
+      if (!item.IsObject()) {
+        continue;
+      }
+      UsageCatalogApp a;
+      if (item.HasMember("title") && item["title"].IsString()) {
+        a.title = Widen(item["title"].GetString());
+      }
+      if (item.HasMember("path") && item["path"].IsString()) {
+        a.path = Widen(item["path"].GetString());
+      }
+      ReadBoolMember(item, "manual", &a.manual);
+      if (!a.path.empty()) {
+        out->catalog.push_back(a);
+      }
+    }
+  }
+}
+
+JsonValue SerializeUsageControl(const UsageControlConfig& cfg, JsonAllocator& alloc) {
+  JsonValue root(rapidjson::kObjectType);
+  root.AddMember(
+      "defaultMeter",
+      JsonValue(cfg.defaultMeter.c_str(),
+                static_cast<rapidjson::SizeType>(cfg.defaultMeter.size()), alloc),
+      alloc);
+
+  JsonValue policies(rapidjson::kArrayType);
+  for (size_t i = 0; i < cfg.policies.size(); ++i) {
+    const UsagePolicy& p = cfg.policies[i];
+    JsonValue obj(rapidjson::kObjectType);
+    obj.AddMember("id",
+                  JsonValue(p.id.c_str(), static_cast<rapidjson::SizeType>(p.id.size()), alloc),
+                  alloc);
+    const std::string name = Narrow(p.name);
+    obj.AddMember("name",
+                  JsonValue(name.c_str(), static_cast<rapidjson::SizeType>(name.size()), alloc),
+                  alloc);
+    obj.AddMember("dailyLimitMinutes", p.dailyLimitMinutes, alloc);
+    obj.AddMember(
+        "meterMode",
+        JsonValue(p.meterMode.c_str(), static_cast<rapidjson::SizeType>(p.meterMode.size()),
+                  alloc),
+        alloc);
+    JsonValue wins(rapidjson::kArrayType);
+    for (size_t j = 0; j < p.windows.size(); ++j) {
+      JsonValue w(rapidjson::kObjectType);
+      const std::string s = MinutesToHhMm(p.windows[j].startMinutes);
+      const std::string e = MinutesToHhMm(p.windows[j].endMinutes);
+      w.AddMember("start",
+                  JsonValue(s.c_str(), static_cast<rapidjson::SizeType>(s.size()), alloc),
+                  alloc);
+      w.AddMember("end",
+                  JsonValue(e.c_str(), static_cast<rapidjson::SizeType>(e.size()), alloc),
+                  alloc);
+      wins.PushBack(w, alloc);
+    }
+    obj.AddMember("windows", wins, alloc);
+    policies.PushBack(obj, alloc);
+  }
+  root.AddMember("policies", policies, alloc);
+
+  JsonValue bindings(rapidjson::kArrayType);
+  for (size_t i = 0; i < cfg.bindings.size(); ++i) {
+    const UsageBinding& b = cfg.bindings[i];
+    JsonValue obj(rapidjson::kObjectType);
+    obj.AddMember(
+        "appId",
+        JsonValue(b.appId.c_str(), static_cast<rapidjson::SizeType>(b.appId.size()), alloc),
+        alloc);
+    obj.AddMember(
+        "policyId",
+        JsonValue(b.policyId.c_str(), static_cast<rapidjson::SizeType>(b.policyId.size()),
+                  alloc),
+        alloc);
+    obj.AddMember("enabled", b.enabled, alloc);
+    bindings.PushBack(obj, alloc);
+  }
+  root.AddMember("bindings", bindings, alloc);
+
+  JsonValue dayStats(rapidjson::kArrayType);
+  for (size_t i = 0; i < cfg.dayStats.size(); ++i) {
+    const UsageDayStat& s = cfg.dayStats[i];
+    JsonValue obj(rapidjson::kObjectType);
+    obj.AddMember(
+        "appId",
+        JsonValue(s.appId.c_str(), static_cast<rapidjson::SizeType>(s.appId.size()), alloc),
+        alloc);
+    obj.AddMember("day",
+                  JsonValue(s.day.c_str(), static_cast<rapidjson::SizeType>(s.day.size()), alloc),
+                  alloc);
+    obj.AddMember("usedMinutes", s.usedMinutes, alloc);
+    obj.AddMember("bonusMinutes", s.bonusMinutes, alloc);
+    obj.AddMember("tempAccessUntilMinutes", s.tempAccessUntilMinutes, alloc);
+    dayStats.PushBack(obj, alloc);
+  }
+  root.AddMember("dayStats", dayStats, alloc);
+
+  JsonValue catalog(rapidjson::kArrayType);
+  for (size_t i = 0; i < cfg.catalog.size(); ++i) {
+    const UsageCatalogApp& a = cfg.catalog[i];
+    JsonValue obj(rapidjson::kObjectType);
+    const std::string title = Narrow(a.title);
+    const std::string path = Narrow(a.path);
+    obj.AddMember("title",
+                  JsonValue(title.c_str(), static_cast<rapidjson::SizeType>(title.size()), alloc),
+                  alloc);
+    obj.AddMember("path",
+                  JsonValue(path.c_str(), static_cast<rapidjson::SizeType>(path.size()), alloc),
+                  alloc);
+    obj.AddMember("manual", a.manual, alloc);
+    catalog.PushBack(obj, alloc);
+  }
+  root.AddMember("catalog", catalog, alloc);
+  return root;
+}
+
 }  // namespace
 
 std::string Narrow(const std::wstring& w) {
@@ -171,6 +423,19 @@ bool ParseAppConfig(const std::string& json, AppConfig* out, std::wstring* error
       return false;
     }
   }
+  if (doc.HasMember("taskbarPins")) {
+    if (!ParseShortcutArray(doc["taskbarPins"], &cfg.taskbarPins, error)) {
+      return false;
+    }
+  }
+  if (doc.HasMember("customApps")) {
+    if (!ParseShortcutArray(doc["customApps"], &cfg.customApps, error)) {
+      return false;
+    }
+  }
+  if (doc.HasMember("usage") && doc["usage"].IsObject()) {
+    ParseUsageControl(doc["usage"], &cfg.usage);
+  }
 
   *out = cfg;
   return true;
@@ -201,6 +466,9 @@ std::string SerializeAppConfig(const AppConfig& config) {
                 alloc);
   doc.AddMember("shortcuts", MakeShortcutArray(config.shortcuts, alloc), alloc);
   doc.AddMember("favorites", MakeShortcutArray(config.favorites, alloc), alloc);
+  doc.AddMember("taskbarPins", MakeShortcutArray(config.taskbarPins, alloc), alloc);
+  doc.AddMember("customApps", MakeShortcutArray(config.customApps, alloc), alloc);
+  doc.AddMember("usage", SerializeUsageControl(config.usage, alloc), alloc);
 
   rapidjson::StringBuffer buffer;
   rapidjson::PrettyWriter<rapidjson::StringBuffer> writer(buffer);

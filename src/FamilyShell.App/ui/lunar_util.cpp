@@ -206,6 +206,32 @@ std::wstring FormatLunarMonthDay(int year, int month, int day) {
   return out;
 }
 
+std::wstring FormatLunarCellLabel(int year, int month, int day) {
+  const std::wstring term = SolarTermName(year, month, day);
+  if (!term.empty()) {
+    return term;
+  }
+  int ly = 0;
+  int lm = 0;
+  int ld = 0;
+  bool leap = false;
+  if (!SolarToLunar(year, month, day, &ly, &lm, &ld, &leap)) {
+    return std::wstring();
+  }
+  if (lm < 1 || lm > 12 || ld < 1 || ld > 30) {
+    return std::wstring();
+  }
+  if (ld == 1) {
+    std::wstring out;
+    if (leap) {
+      out += L"闰";
+    }
+    out += kMonthNames[lm - 1];
+    return out;
+  }
+  return kDayNames[ld - 1];
+}
+
 std::wstring SolarTermName(int year, int month, int day) {
   if (month < 1 || month > 12) {
     return std::wstring();

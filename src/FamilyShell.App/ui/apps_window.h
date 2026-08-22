@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ui/app_toast.h"
+
 #include <cstddef>
 #include <string>
 #include <windows.h>
@@ -9,7 +11,10 @@ namespace ui {
 
 enum {
   kAppsTabFav = 0,
-  kAppsTabAll = 1
+  kAppsTabSystem = 1,  // scanned start-menu apps (formerly "全部")
+  kAppsTabCustom = 2,
+  // Legacy alias
+  kAppsTabAll = kAppsTabSystem
 };
 
 struct AppsWindowCallbacks {
@@ -25,6 +30,11 @@ struct AppsWindowCallbacks {
   void (*on_launch)(const std::wstring& path);
   void (*on_toggle_favorite)(const std::wstring& path);
   bool (*is_favorite)(const std::wstring& path);
+  void (*on_toggle_taskbar_pin)(const std::wstring& path);
+  bool (*is_taskbar_pinned)(const std::wstring& path);
+  void (*on_add_custom_app)();
+  void (*on_edit_custom_app)(const std::wstring& path);
+  void (*on_remove_custom_app)(const std::wstring& path);
   void (*on_hide)();
 };
 
@@ -35,6 +45,8 @@ void RefreshAppsWindow();
 bool IsAppsWindowVisible();
 HWND GetAppsWindowHwnd();
 void DestroyAppsWindow();
+
+bool ShowAppsToast(const std::wstring& text, AppToastKind kind);
 
 }  // namespace ui
 }  // namespace family_shell

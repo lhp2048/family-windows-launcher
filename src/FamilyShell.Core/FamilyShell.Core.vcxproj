@@ -33,8 +33,10 @@
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
   <PropertyGroup>
-    <OutDir>$(SolutionDir)build\$(Configuration)\</OutDir>
-    <IntDir>$(SolutionDir)build\obj\FamilyShell.Core\$(Configuration)\</IntDir>
+    <!-- Stable out dir (do not use SolutionDir — direct vcxproj builds put outputs under the project folder). -->
+    <FamilyShellSrcRoot>$([System.IO.Path]::GetFullPath('$(ProjectDir)..\'))</FamilyShellSrcRoot>
+    <OutDir>$(FamilyShellSrcRoot)build\$(Platform)\$(Configuration)\</OutDir>
+    <IntDir>$(FamilyShellSrcRoot)build\obj\$(Platform)\$(Configuration)\FamilyShell.Core\</IntDir>
   </PropertyGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
     <ClCompile>
@@ -68,6 +70,7 @@
     <ClInclude Include="include\family_shell\config_store.h" />
     <ClInclude Include="include\family_shell\desktop_shell_service.h" />
     <ClInclude Include="include\family_shell\json_util.h" />
+    <ClInclude Include="include\family_shell\usage_control.h" />
     <ClInclude Include="include\family_shell\wallpaper.h" />
     <ClInclude Include="include\family_shell\win32_desktop.h" />
   </ItemGroup>
@@ -78,6 +81,7 @@
     <ClCompile Include="src\desktop_shell_service.cpp" />
     <ClCompile Include="src\json_util.cpp" />
     <ClCompile Include="src\start_menu_enumerator.cpp" />
+    <ClCompile Include="src\usage_control.cpp" />
     <ClCompile Include="src\wallpaper.cpp" />
     <ClCompile Include="src\win32_desktop.cpp" />
   </ItemGroup>

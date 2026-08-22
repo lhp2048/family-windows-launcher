@@ -1,5 +1,7 @@
 #pragma once
 
+#include "family_shell/usage_control.h"
+
 #include <string>
 #include <vector>
 
@@ -24,6 +26,11 @@ struct AppConfig {
   std::vector<ShortcutEntry> shortcuts;
   // Favorites shown on the "常用" tab (ordered).
   std::vector<ShortcutEntry> favorites;
+  // Apps pinned to the custom task strip (ordered). Independent of favorites.
+  std::vector<ShortcutEntry> taskbarPins;
+  // User-added apps shown on the "自定义" tab (ordered). Independent of shortcuts.
+  std::vector<ShortcutEntry> customApps;
+  UsageControlConfig usage;
 };
 
 }  // namespace family_shell

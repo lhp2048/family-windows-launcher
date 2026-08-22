@@ -120,21 +120,21 @@ bool ConfigStore::loadDirtyFlag(bool* dirty) const {
 }
 
 bool ConfigStore::saveDirtyFlag(bool dirty) const {
+  const std::wstring path = DirtyFlagPath();
+  if (!dirty) {
+    DeleteFileW(path.c_str());
+    return true;
+  }
   std::wstring dir = AppDataFamilyShellDir();
   if (!EnsureDir(dir)) {
     return false;
   }
-  std::wstring path = DirtyFlagPath();
-  if (dirty) {
-    HANDLE h = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
-                           FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (h == INVALID_HANDLE_VALUE) {
-      return false;
-    }
-    CloseHandle(h);
-    return true;
+  HANDLE h = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL,
+                         nullptr);
+  if (h == INVALID_HANDLE_VALUE) {
+    return false;
   }
-  DeleteFileW(path.c_str());
+  CloseHandle(h);
   return true;
 }
 

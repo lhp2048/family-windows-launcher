@@ -6,7 +6,7 @@ namespace family_shell {
 
 class Autostart {
  public:
-  static constexpr wchar_t kRunValueName[] = L"FamilyShell";
+  static constexpr const wchar_t* kRunValueName = L"FamilyShell";
 
   bool isEnabled() const;
   bool setEnabled(bool enabled, const std::wstring& exePath, std::wstring* error);

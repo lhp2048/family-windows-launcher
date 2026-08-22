@@ -33,19 +33,18 @@
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
   <PropertyGroup>
-    <OutDir>$(SolutionDir)build\$(Configuration)\</OutDir>
-    <IntDir>$(SolutionDir)build\obj\FamilyShell.App\$(Configuration)\</IntDir>
-  </PropertyGroup>
-  <PropertyGroup>
     <MxUIRoot>$([System.IO.Path]::GetFullPath('$(ProjectDir)..\..\3rd-party\MxUI\'))</MxUIRoot>
     <FamilyShellSrcRoot>$([System.IO.Path]::GetFullPath('$(ProjectDir)..\'))</FamilyShellSrcRoot>
+    <!-- Same root as Core so App links the freshly built FamilyShell.Core.lib. -->
+    <OutDir>$(FamilyShellSrcRoot)build\$(Platform)\$(Configuration)\</OutDir>
+    <IntDir>$(FamilyShellSrcRoot)build\obj\$(Platform)\$(Configuration)\FamilyShell.App\</IntDir>
   </PropertyGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
     <ClCompile>
       <WarningLevel>Level3</WarningLevel>
       <SDLCheck>true</SDLCheck>
       <!-- No WIN32_LEAN_AND_MEAN: MxUI needs fuller Win32 headers. ConformanceMode off to match MxUI. -->
-      <PreprocessorDefinitions>NOMINMAX;WINVER=0x0601;_WIN32_WINNT=0x0601;MXUI_STATIC;_DEBUG;_WINDOWS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>NOMINMAX;WINVER=0x0A00;_WIN32_WINNT=0x0A00;MXUI_STATIC;_DEBUG;_WINDOWS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>false</ConformanceMode>
       <LanguageStandard>stdcpp20</LanguageStandard>
       <AdditionalIncludeDirectories>$(ProjectDir);$(FamilyShellSrcRoot)FamilyShell.Core\include;$(MxUIRoot);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
@@ -56,7 +55,7 @@
       <SubSystem>Windows</SubSystem>
       <!-- Do not add Mx.UILegacy.lib. New UI is Mx.UI.lib (mx::ui). -->
       <AdditionalDependencies>FamilyShell.Core.lib;Mx.UI.lib;Mx.Base.lib;mx_d2d.lib;yaml-cppd.lib;d2d1.lib;dwrite.lib;windowscodecs.lib;bcrypt.lib;shell32.lib;shcore.lib;comdlg32.lib;gdi32.lib;user32.lib;advapi32.lib;comctl32.lib;ole32.lib;oleaut32.lib;uuid.lib;shlwapi.lib;imm32.lib;dwmapi.lib;uxtheme.lib;UIAutomationCore.lib;%(AdditionalDependencies)</AdditionalDependencies>
-      <AdditionalLibraryDirectories>$(FamilyShellSrcRoot)build\$(Configuration);$(MxUIRoot)lib\$(Platform)\$(Configuration);%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalLibraryDirectories>$(FamilyShellSrcRoot)build\$(Platform)\$(Configuration);$(MxUIRoot)lib\$(Platform)\$(Configuration);%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
     </Link>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
@@ -65,7 +64,7 @@
       <FunctionLevelLinking>true</FunctionLevelLinking>
       <IntrinsicFunctions>true</IntrinsicFunctions>
       <SDLCheck>true</SDLCheck>
-      <PreprocessorDefinitions>NOMINMAX;WINVER=0x0601;_WIN32_WINNT=0x0601;MXUI_STATIC;NDEBUG;_WINDOWS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>NOMINMAX;WINVER=0x0A00;_WIN32_WINNT=0x0A00;MXUI_STATIC;NDEBUG;_WINDOWS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>false</ConformanceMode>
       <LanguageStandard>stdcpp20</LanguageStandard>
       <AdditionalIncludeDirectories>$(ProjectDir);$(FamilyShellSrcRoot)FamilyShell.Core\include;$(MxUIRoot);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
@@ -78,7 +77,7 @@
       <OptimizeReferences>true</OptimizeReferences>
       <!-- Do not add Mx.UILegacy.lib. New UI is Mx.UI.lib (mx::ui). -->
       <AdditionalDependencies>FamilyShell.Core.lib;Mx.UI.lib;Mx.Base.lib;mx_d2d.lib;yaml-cpp.lib;d2d1.lib;dwrite.lib;windowscodecs.lib;bcrypt.lib;shell32.lib;shcore.lib;comdlg32.lib;gdi32.lib;user32.lib;advapi32.lib;comctl32.lib;ole32.lib;oleaut32.lib;uuid.lib;shlwapi.lib;imm32.lib;dwmapi.lib;uxtheme.lib;UIAutomationCore.lib;%(AdditionalDependencies)</AdditionalDependencies>
-      <AdditionalLibraryDirectories>$(FamilyShellSrcRoot)build\$(Configuration);$(MxUIRoot)lib\$(Platform)\$(Configuration);%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalLibraryDirectories>$(FamilyShellSrcRoot)build\$(Platform)\$(Configuration);$(MxUIRoot)lib\$(Platform)\$(Configuration);%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
@@ -86,10 +85,16 @@
     <ClCompile Include="ui\task_strip.cpp" />
     <ClCompile Include="ui\lunar_util.cpp" />
     <ClCompile Include="ui\apps_window.cpp" />
+    <ClCompile Include="ui\add_app_dialog.cpp" />
     <ClCompile Include="ui\alert_box.cpp" />
+    <ClCompile Include="ui\app_toast.cpp" />
     <ClCompile Include="ui\password_prompt.cpp" />
     <ClCompile Include="ui\settings_window.cpp" />
     <ClCompile Include="ui\shell_popup_menu.cpp" />
+    <ClCompile Include="ui\window_switcher.cpp" />
+    <ClCompile Include="ui\calendar_popup.cpp" />
+    <ClCompile Include="ui\app_usage_window.cpp" />
+    <ClCompile Include="ui\usage_overlay.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\FamilyShell.Core\FamilyShell.Core.vcxproj">

@@ -8,15 +8,7 @@
 
 #include <commctrl.h>
 
-#include "mx/async/awaiters.h"
-#include "mx/canvas.h"
-#include "mx/ui/button.h"
-#include "mx/ui/column.h"
-#include "mx/ui/label.h"
-#include "mx/ui/row.h"
-#include "mx/ui/theme.h"
-#include "mx/ui/user_control.h"
-#include "mx/ui/window.h"
+#include "mx/ui.h"
 #include "ui/shell_popup_menu.h"
 
 #pragma comment(lib, "Comctl32.lib")
@@ -37,6 +29,10 @@ constexpr int kCellPad = 64;
 constexpr int kMinCellW = 100;
 constexpr UINT_PTR kAppsSubclassId = 42;
 constexpr UINT kMsgAutoHide = WM_APP + 77;
+constexpr UINT_PTR kAppsAutoHideTimerId = 9101;
+constexpr UINT_PTR kAppsFgPollTimerId = 9102;
+// Match window switcher; longer grace used to drop early WA_INACTIVE entirely.
+constexpr DWORD kAppsAutoHideGraceMs = 300;
 
 AppsWindowCallbacks g_cb = {};
 std::unique_ptr<mx::ui::Window> g_window;
@@ -44,9 +40,14 @@ class AppsGrid;
 AppsGrid* g_grid = nullptr;
 mx::ui::Button* g_tab_fav = nullptr;
 mx::ui::Button* g_tab_all = nullptr;
+mx::ui::Button* g_tab_custom = nullptr;
 mx::ui::Button* g_load_btn = nullptr;
+mx::ui::Button* g_add_btn = nullptr;
 mx::ui::Label* g_status = nullptr;
 DWORD g_apps_shown_tick = 0;
+
+void TryAutoHideApps(HWND hwnd);
+void StopAppsAutoHideTimers(HWND hwnd);
 
 struct IconPixels {
   int size = 0;
@@ -172,9 +173,13 @@ void ClearIconGpuCache() {
 }
 
 mx::ui::Button* MakeHeaderButton(const wchar_t* label, float w, float h,
-                                       std::function<void()> on_click) {
+                                 std::function<void()> on_click,
+                                 const wchar_t* tip = nullptr) {
   auto* btn = new mx::ui::Button();
   btn->text(label).preferred_size(w, h).on_click(std::move(on_click));
+  if (tip && tip[0]) {
+    btn->tooltip(tip);
+  }
   return btn;
 }
 
@@ -189,12 +194,17 @@ void StyleTabButton(mx::ui::Button* btn, bool active) {
 void SyncHeaderUi() {
   const int tab = g_cb.get_tab ? g_cb.get_tab() : kAppsTabFav;
   StyleTabButton(g_tab_fav, tab == kAppsTabFav);
-  StyleTabButton(g_tab_all, tab == kAppsTabAll);
+  StyleTabButton(g_tab_all, tab == kAppsTabSystem);
+  StyleTabButton(g_tab_custom, tab == kAppsTabCustom);
 
   const bool loading = g_cb.is_loading && g_cb.is_loading();
   if (g_load_btn) {
-    g_load_btn->set_enabled(tab == kAppsTabAll && !loading);
+    g_load_btn->set_visible(tab == kAppsTabSystem);
+    g_load_btn->set_enabled(tab == kAppsTabSystem && !loading);
     g_load_btn->variant(mx::ui::ButtonVariant::Primary);
+  }
+  if (g_add_btn) {
+    g_add_btn->set_visible(tab == kAppsTabCustom);
   }
   if (g_status) {
     g_status->color(mx::ui::Theme::Active().text_muted);
@@ -206,23 +216,56 @@ void SyncHeaderUi() {
   }
 }
 
+void StopAppsAutoHideTimers(HWND hwnd) {
+  if (!hwnd) {
+    return;
+  }
+  KillTimer(hwnd, kAppsAutoHideTimerId);
+  KillTimer(hwnd, kAppsFgPollTimerId);
+}
+
+void TryAutoHideApps(HWND hwnd) {
+  if (!hwnd || !IsWindowVisible(hwnd) || IsShellPopupMenuOpen()) {
+    return;
+  }
+  const DWORD elapsed = GetTickCount() - g_apps_shown_tick;
+  if (elapsed < kAppsAutoHideGraceMs) {
+    SetTimer(hwnd, kAppsAutoHideTimerId, kAppsAutoHideGraceMs - elapsed + 10, nullptr);
+    return;
+  }
+  HWND fg = GetForegroundWindow();
+  if (fg == hwnd) {
+    return;
+  }
+  if (fg && (GetWindow(fg, GW_OWNER) == hwnd || IsChild(hwnd, fg))) {
+    return;
+  }
+  HideAppsWindow();
+}
+
 LRESULT CALLBACK AppsWndSubclass(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam,
                                  UINT_PTR, DWORD_PTR) {
   if (msg == WM_ACTIVATE) {
     const UINT action = LOWORD(wparam);
     const BOOL minimized = HIWORD(wparam);
-    if (action == WA_INACTIVE && !minimized && !IsShellPopupMenuOpen()) {
-      if (GetTickCount() - g_apps_shown_tick >= 500) {
-        PostMessageW(hwnd, kMsgAutoHide, 0, 0);
-      }
+    if (action == WA_INACTIVE && !minimized) {
+      // Always schedule; grace is handled in TryAutoHideApps (do not drop the event).
+      PostMessageW(hwnd, kMsgAutoHide, 0, 0);
     }
   } else if (msg == kMsgAutoHide) {
-    if (!IsShellPopupMenuOpen() && IsWindowVisible(hwnd)) {
-      if (GetTickCount() - g_apps_shown_tick >= 500) {
-        HideAppsWindow();
-      }
-    }
+    TryAutoHideApps(hwnd);
     return 0;
+  } else if (msg == WM_TIMER) {
+    if (wparam == kAppsAutoHideTimerId) {
+      KillTimer(hwnd, kAppsAutoHideTimerId);
+      TryAutoHideApps(hwnd);
+      return 0;
+    }
+    if (wparam == kAppsFgPollTimerId) {
+      // Covers "shown but never activated" (SetForegroundWindow failed): no WA_INACTIVE.
+      TryAutoHideApps(hwnd);
+      return 0;
+    }
   }
   return DefSubclassProc(hwnd, msg, wparam, lparam);
 }
@@ -311,9 +354,12 @@ class AppsGrid : public mx::ui::UserControl {
 
     if (count == 0 && !(g_cb.is_loading && g_cb.is_loading())) {
       const int tab = g_cb.get_tab ? g_cb.get_tab() : kAppsTabFav;
-      const wchar_t* tip = (tab == kAppsTabFav)
-                               ? L"暂无常用应用，到「全部」右键加入常用"
-                               : L"暂无应用，可点击「加载」刷新";
+      const wchar_t* tip = L"暂无应用，可点击「加载」刷新";
+      if (tab == kAppsTabFav) {
+        tip = L"暂无常用应用，到「系统」或「自定义」右键加入常用";
+      } else if (tab == kAppsTabCustom) {
+        tip = L"暂无自定义应用，点击「添加」或空白处右键添加";
+      }
       canvas.DrawText(tip, R(bounds_.x + 40.f, bounds_.y + 24.f, w - 80.f, h - 48.f),
                       th.text_muted, 14.f, th.font_ui.c_str(),
                       mx::TextHAlign::Center);
@@ -371,6 +417,11 @@ class AppsGrid : public mx::ui::UserControl {
         selected_ = idx;
         RequestRepaint();
         ShowContextMenu(static_cast<int>(x), static_cast<int>(y), idx);
+      } else {
+        const int tab = g_cb.get_tab ? g_cb.get_tab() : kAppsTabFav;
+        if (tab == kAppsTabCustom) {
+          ShowBlankContextMenu(static_cast<int>(x), static_cast<int>(y));
+        }
       }
     }
   }
@@ -505,15 +556,16 @@ class AppsGrid : public mx::ui::UserControl {
         (Width() > gutter) ? (static_cast<int>(Width()) - gutter) : static_cast<int>(Width());
     m.cell_h = kIconSize + kCellPad;
 
-    m.cols = (std::max)(1, area_w / kMinCellW);
+    // Fixed cell width; fewer icons leave empty space (do not stretch cells).
+    m.cell_w = kMinCellW;
+    const int max_cols = (std::max)(1, area_w / m.cell_w);
+    m.cols = max_cols;
     if (count > 0 && count < m.cols) {
       m.cols = count;
     }
     if (m.cols < 1) {
       m.cols = 1;
     }
-
-    m.cell_w = (area_w > 40) ? (area_w / m.cols) : kMinCellW;
 
     const int rows = count > 0 ? (count + m.cols - 1) / m.cols : 0;
     const int grid_w = m.cols * m.cell_w;
@@ -663,6 +715,22 @@ class AppsGrid : public mx::ui::UserControl {
     ClampScroll();
   }
 
+  void ShowBlankContextMenu(int x, int y) {
+    HWND hwnd = g_window ? g_window->hwnd() : nullptr;
+    if (!hwnd) {
+      return;
+    }
+    POINT pt = {x, y};
+    ClientToScreen(hwnd, &pt);
+    std::vector<ShellPopupItem> items;
+    items.push_back({L"添加应用", [] {
+                       if (g_cb.on_add_custom_app) {
+                         g_cb.on_add_custom_app();
+                       }
+                     }});
+    ShowShellPopupMenu(hwnd, pt, std::move(items));
+  }
+
   void ShowContextMenu(int x, int y, int index) {
     std::wstring title;
     std::wstring path;
@@ -695,6 +763,33 @@ class AppsGrid : public mx::ui::UserControl {
                        SyncHeaderUi();
                        RequestRepaint();
                      }});
+    const bool pinned = g_cb.is_taskbar_pinned && g_cb.is_taskbar_pinned(path);
+    items.push_back({pinned ? L"取消固定" : L"添加到任务栏", [path] {
+                       if (g_cb.on_toggle_taskbar_pin) {
+                         g_cb.on_toggle_taskbar_pin(path);
+                       }
+                     }});
+    const int tab = g_cb.get_tab ? g_cb.get_tab() : kAppsTabFav;
+    if (tab == kAppsTabCustom) {
+      items.push_back({L"", {}, true});
+      items.push_back({L"编辑", [path] {
+                         if (g_cb.on_edit_custom_app) {
+                           g_cb.on_edit_custom_app(path);
+                         }
+                       }});
+      items.push_back({L"删除", [this, path] {
+                         if (g_cb.on_remove_custom_app) {
+                           g_cb.on_remove_custom_app(path);
+                         }
+                         const int count = static_cast<int>(ItemCount());
+                         if (selected_ >= count) {
+                           selected_ = count - 1;
+                         }
+                         ClampScroll();
+                         SyncHeaderUi();
+                         RequestRepaint();
+                       }});
+    }
     ShowShellPopupMenu(hwnd, pt, std::move(items));
   }
 
@@ -796,10 +891,19 @@ void EnsureWindow(bool force_recreate) {
 
   g_window = std::make_unique<mx::ui::Window>();
   g_window->set_quit_on_close(false);
-  if (!g_window->Create(L"Family Shell Apps", kAppsW, kAppsH)) {
+  mx::ui::Window::WindowOptions opt;
+  opt.caption = false;
+  opt.quit_on_close = false;
+  opt.topmost = true;
+  opt.center_on_owner = false;
+  opt.resizable = false;
+  opt.corner_radius = 8.f;
+  opt.border_width = 1.f;
+  if (!g_window->Create(L"Family Shell Apps", kAppsW, kAppsH, opt)) {
     g_window.reset();
     return;
   }
+  g_window->set_theme("dark");
   StyleAppsWindow(g_window->hwnd());
 
   auto root = std::make_unique<mx::ui::Column>();
@@ -820,10 +924,16 @@ void EnsureWindow(bool force_recreate) {
       .fill_width()
       .fixed_height(static_cast<float>(kHeaderH));
 
-  g_tab_fav = MakeHeaderButton(L"常用", 72.f, 32.f, [] { OnTabClicked(kAppsTabFav); });
-  g_tab_all = MakeHeaderButton(L"全部", 72.f, 32.f, [] { OnTabClicked(kAppsTabAll); });
+  g_tab_fav = MakeHeaderButton(L"常用", 72.f, 32.f, [] { OnTabClicked(kAppsTabFav); },
+                               L"常用应用");
+  g_tab_all = MakeHeaderButton(L"系统", 72.f, 32.f, [] { OnTabClicked(kAppsTabSystem); },
+                               L"系统扫描的应用");
+  g_tab_custom =
+      MakeHeaderButton(L"自定义", 72.f, 32.f, [] { OnTabClicked(kAppsTabCustom); },
+                       L"手动添加的应用");
   header->AddChild(std::unique_ptr<mx::ui::Button>(g_tab_fav));
   header->AddChild(std::unique_ptr<mx::ui::Button>(g_tab_all));
+  header->AddChild(std::unique_ptr<mx::ui::Button>(g_tab_custom));
 
   g_status = new mx::ui::Label();
   g_status->text(L"")
@@ -834,15 +944,34 @@ void EnsureWindow(bool force_recreate) {
       .fixed_height(32.f);
   header->AddChild(std::unique_ptr<mx::ui::Label>(g_status));
 
-  g_load_btn = MakeHeaderButton(L"加载", 76.f, 32.f, [] {
-    if (g_cb.on_load) {
-      g_cb.on_load();
-    }
-    SyncHeaderUi();
-    if (g_window) {
-      g_window->Invalidate();
-    }
-  });
+  g_add_btn = MakeHeaderButton(
+      L"添加", 76.f, 32.f,
+      [] {
+        if (g_cb.on_add_custom_app) {
+          g_cb.on_add_custom_app();
+        }
+      },
+      L"添加自定义应用");
+  header->AddChild(std::unique_ptr<mx::ui::Button>(g_add_btn));
+
+  g_load_btn = MakeHeaderButton(
+      L"加载", 76.f, 32.f,
+      [] {
+        if (g_cb.on_load) {
+          g_cb.on_load();
+        }
+        SyncHeaderUi();
+        if (g_window) {
+          auto toast = std::make_unique<mx::ui::Toast>();
+          toast->text(L"正在刷新应用列表")
+              .variant(mx::ui::ToastVariant::Info)
+              .duration_sec(1.5f);
+          g_window->ShowToast(std::move(toast));
+          g_window->Invalidate();
+        }
+      },
+      L"重新扫描开始菜单 (F5)");
+  g_load_btn->accelerator("F5");
   header->AddChild(std::unique_ptr<mx::ui::Button>(g_load_btn));
 
   root->AddChild(std::unique_ptr<mx::ui::Row>(header));
@@ -853,6 +982,9 @@ void EnsureWindow(bool force_recreate) {
 
   g_window->SetRoot(std::move(root));
   g_window->SetFocusNode(g_grid);
+  g_window->AddAccelerator("Esc", [] {
+    HideAppsWindow();
+  });
   SyncHeaderUi();
 
   wchar_t buf[128];
@@ -889,6 +1021,7 @@ void ShowAppsWindow() {
   const int y = (sy - wh) / 2;
 
   g_apps_shown_tick = GetTickCount();
+  StopAppsAutoHideTimers(hwnd);
   LONG_PTR ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
   SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex | WS_EX_TOPMOST);
   SetWindowPos(hwnd, HWND_TOPMOST, x, y, 0, 0,
@@ -907,6 +1040,8 @@ void ShowAppsWindow() {
   }
   SetActiveWindow(hwnd);
   SetFocus(hwnd);
+  // Poll FG while open: task strip is WS_EX_NOACTIVATE, and FG steal may fail.
+  SetTimer(hwnd, kAppsFgPollTimerId, 200, nullptr);
 
   SyncHeaderUi();
   if (g_grid) {
@@ -930,6 +1065,7 @@ void HideAppsWindow() {
     g_cb.on_hide();
   }
   if (g_window && g_window->hwnd()) {
+    StopAppsAutoHideTimers(g_window->hwnd());
     ShowWindow(g_window->hwnd(), SW_HIDE);
   }
   if (g_grid) {
@@ -951,6 +1087,22 @@ void RefreshAppsWindow() {
 
 bool IsAppsWindowVisible() {
   return g_window && g_window->hwnd() && IsWindowVisible(g_window->hwnd());
+}
+
+bool ShowAppsToast(const std::wstring& text, AppToastKind kind) {
+  if (!IsAppsWindowVisible()) {
+    return false;
+  }
+  auto toast = std::make_unique<mx::ui::Toast>();
+  mx::ui::ToastVariant v = mx::ui::ToastVariant::Info;
+  if (kind == AppToastKind::Success) {
+    v = mx::ui::ToastVariant::Success;
+  } else if (kind == AppToastKind::Danger) {
+    v = mx::ui::ToastVariant::Danger;
+  }
+  toast->text(text).variant(v).duration_sec(2.2f);
+  g_window->ShowToast(std::move(toast));
+  return true;
 }
 
 HWND GetAppsWindowHwnd() {
