@@ -401,6 +401,7 @@ bool ParseAppConfig(const std::string& json, AppConfig* out, std::wstring* error
   ReadBoolMember(doc, "disableDesktopContext", &cfg.disableDesktopContext);
   ReadBoolMember(doc, "autostart", &cfg.autostart);
   ReadBoolMember(doc, "restoreOnExit", &cfg.restoreOnExit);
+  ReadBoolMember(doc, "taskbarShowRunningApps", &cfg.taskbarShowRunningApps);
 
   std::string taskbarMode;
   if (ReadStringMember(doc, "taskbarMode", &taskbarMode)) {
@@ -436,6 +437,17 @@ bool ParseAppConfig(const std::string& json, AppConfig* out, std::wstring* error
   if (doc.HasMember("usage") && doc["usage"].IsObject()) {
     ParseUsageControl(doc["usage"], &cfg.usage);
   }
+  if (doc.HasMember("taskbarTray") && doc["taskbarTray"].IsObject()) {
+    const JsonValue& tray = doc["taskbarTray"];
+    ReadBoolMember(tray, "showSettings", &cfg.taskbarTray.showSettings);
+    ReadBoolMember(tray, "showApps", &cfg.taskbarTray.showApps);
+    ReadBoolMember(tray, "showWindows", &cfg.taskbarTray.showWindows);
+    ReadBoolMember(tray, "showDesktop", &cfg.taskbarTray.showDesktop);
+    ReadBoolMember(tray, "showWifi", &cfg.taskbarTray.showWifi);
+    ReadBoolMember(tray, "showVolume", &cfg.taskbarTray.showVolume);
+    ReadBoolMember(tray, "showClock", &cfg.taskbarTray.showClock);
+    ReadBoolMember(tray, "showBattery", &cfg.taskbarTray.showBattery);
+  }
 
   *out = cfg;
   return true;
@@ -452,6 +464,7 @@ std::string SerializeAppConfig(const AppConfig& config) {
   doc.AddMember("disableDesktopContext", config.disableDesktopContext, alloc);
   doc.AddMember("autostart", config.autostart, alloc);
   doc.AddMember("restoreOnExit", config.restoreOnExit, alloc);
+  doc.AddMember("taskbarShowRunningApps", config.taskbarShowRunningApps, alloc);
   doc.AddMember("taskbarMode",
                 JsonValue(config.taskbarMode.c_str(),
                           static_cast<rapidjson::SizeType>(config.taskbarMode.size()), alloc),
@@ -469,6 +482,17 @@ std::string SerializeAppConfig(const AppConfig& config) {
   doc.AddMember("taskbarPins", MakeShortcutArray(config.taskbarPins, alloc), alloc);
   doc.AddMember("customApps", MakeShortcutArray(config.customApps, alloc), alloc);
   doc.AddMember("usage", SerializeUsageControl(config.usage, alloc), alloc);
+
+  JsonValue tray(rapidjson::kObjectType);
+  tray.AddMember("showSettings", config.taskbarTray.showSettings, alloc);
+  tray.AddMember("showApps", config.taskbarTray.showApps, alloc);
+  tray.AddMember("showWindows", config.taskbarTray.showWindows, alloc);
+  tray.AddMember("showDesktop", config.taskbarTray.showDesktop, alloc);
+  tray.AddMember("showWifi", config.taskbarTray.showWifi, alloc);
+  tray.AddMember("showVolume", config.taskbarTray.showVolume, alloc);
+  tray.AddMember("showClock", config.taskbarTray.showClock, alloc);
+  tray.AddMember("showBattery", config.taskbarTray.showBattery, alloc);
+  doc.AddMember("taskbarTray", tray, alloc);
 
   rapidjson::StringBuffer buffer;
   rapidjson::PrettyWriter<rapidjson::StringBuffer> writer(buffer);

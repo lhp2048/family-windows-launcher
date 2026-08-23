@@ -13,8 +13,11 @@ namespace family_shell {
 namespace ui {
 
 struct AppUsageWindowCallbacks {
-  // Merge scanned shortcuts + favorites + usage.catalog into |apps|.
-  void (*load)(UsageControlConfig* usage, std::vector<ShortcutEntry>* apps);
+  // Merge favorites + customApps + shortcuts + catalog into |apps|.
+  // Optional id sets (NormalizeUsageAppId) mark source membership for filters.
+  void (*load)(UsageControlConfig* usage, std::vector<ShortcutEntry>* apps,
+               std::vector<std::string>* fav_ids, std::vector<std::string>* system_ids,
+               std::vector<std::string>* custom_ids);
   void (*save)(const UsageControlConfig& usage);
 };
 

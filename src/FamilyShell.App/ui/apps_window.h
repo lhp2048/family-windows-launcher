@@ -27,7 +27,7 @@ struct AppsWindowCallbacks {
   bool (*item_at)(size_t index, std::wstring* title, std::wstring* path);
   HICON (*icon_for_path)(const std::wstring& path, int size);
   void (*on_load)();
-  void (*on_launch)(const std::wstring& path);
+  void (*on_launch)(const std::wstring& path, const RECT& anchor_screen);
   void (*on_toggle_favorite)(const std::wstring& path);
   bool (*is_favorite)(const std::wstring& path);
   void (*on_toggle_taskbar_pin)(const std::wstring& path);

@@ -4,6 +4,7 @@
 #include <cwctype>
 #include <functional>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -27,6 +28,9 @@ struct AppUsageSession {
   std::unique_ptr<mx::ui::Window> window;
   UsageControlConfig usage;
   std::vector<ShortcutEntry> apps;
+  std::vector<std::string> fav_ids;
+  std::vector<std::string> system_ids;
+  std::vector<std::string> custom_ids;
 };
 
 std::unique_ptr<AppUsageSession> g_session;
@@ -272,17 +276,184 @@ int UsedMinutesToday(const UsageControlConfig& usage, const std::string& app_id)
   return 0;
 }
 
+std::set<std::string> IdSetFrom(const std::vector<std::string>* ids) {
+  std::set<std::string> out;
+  if (!ids) {
+    return out;
+  }
+  for (size_t i = 0; i < ids->size(); ++i) {
+    if (!(*ids)[i].empty()) {
+      out.insert((*ids)[i]);
+    }
+  }
+  return out;
+}
+
+bool PassesSourceFilter(int source_idx, const std::string& app_id,
+                        const std::set<std::string>& fav,
+                        const std::set<std::string>& system,
+                        const std::set<std::string>& custom) {
+  if (source_idx <= 0) {
+    return true;
+  }
+  if (source_idx == 1) {
+    return fav.find(app_id) != fav.end();
+  }
+  if (source_idx == 2) {
+    return system.find(app_id) != system.end();
+  }
+  if (source_idx == 3) {
+    return custom.find(app_id) != custom.end();
+  }
+  return true;
+}
+
+std::vector<std::string> CollectVisibleAppIds(
+    const UsageControlConfig& usage, const std::vector<ShortcutEntry>& apps,
+    const std::wstring& q, int status_idx, int source_idx,
+    const std::set<std::string>& fav, const std::set<std::string>& system,
+    const std::set<std::string>& custom) {
+  std::vector<std::string> ids;
+  for (size_t i = 0; i < apps.size(); ++i) {
+    const std::string app_id = NormalizeUsageAppId(apps[i].path);
+    if (app_id.empty()) {
+      continue;
+    }
+    if (!PassesSourceFilter(source_idx, app_id, fav, system, custom)) {
+      continue;
+    }
+    const bool controlled = FindUsageBinding(usage, app_id) != nullptr;
+    if (!q.empty()) {
+      const std::wstring title = ToLowerCopy(apps[i].title);
+      const std::wstring path = ToLowerCopy(apps[i].path);
+      if (title.find(q) == std::wstring::npos && path.find(q) == std::wstring::npos) {
+        continue;
+      }
+    }
+    if (status_idx == 1 && !controlled) {
+      continue;
+    }
+    if (status_idx == 2 && controlled) {
+      continue;
+    }
+    ids.push_back(app_id);
+  }
+  return ids;
+}
+
+struct AppUsageRowData {
+  ShortcutEntry sc;
+  std::string app_id;
+  bool controlled = false;
+  bool manual = false;
+};
+
+template <typename T>
+T* FindNode(mx::ui::Node& root, const char* name) {
+  return dynamic_cast<T*>(root.FindByName(name));
+}
+
+std::unique_ptr<mx::ui::Node> MakeAppListRowTemplate() {
+  auto* card = new mx::ui::Column();
+  card->set_name("card");
+  card->padding(6.f).spacing(0.f).fill_width().fill_height();
+
+  auto* row = new mx::ui::Row();
+  row->spacing(10.f).fill_width().fill_height().v_align(mx::ui::Align::Center);
+
+  auto* sel = new mx::ui::Checkbox();
+  sel->set_name("sel");
+  sel->fixed_width(22.f).fixed_height(22.f);
+  row->AddChild(std::unique_ptr<mx::ui::Checkbox>(sel));
+
+  auto* icon = new mx::ui::Label();
+  icon->set_name("icon");
+  icon->text(L"").fixed_width(36.f).fixed_height(36.f);
+  icon->bg(mx::ui::Theme::Active().surface_alt);
+  row->AddChild(std::unique_ptr<mx::ui::Label>(icon));
+
+  auto* mid = new mx::ui::Column();
+  mid->spacing(2.f).fill_width().hug_height().weight(1.f);
+
+  auto* title_row = new mx::ui::Row();
+  title_row->spacing(8.f).fill_width().fixed_height(20.f).v_align(mx::ui::Align::Center);
+  auto* title = new mx::ui::Label();
+  title->set_name("title");
+  title->font_size(13.f).fill_width().fixed_height(20.f);
+  title_row->AddChild(std::unique_ptr<mx::ui::Label>(title));
+  auto* manual = new mx::ui::Label();
+  manual->set_name("manual");
+  manual->text(L"手动")
+      .font_size(11.f)
+      .color(mx::ui::Theme::Active().accent)
+      .fixed_width(36.f)
+      .fixed_height(18.f);
+  title_row->AddChild(std::unique_ptr<mx::ui::Label>(manual));
+  mid->AddChild(std::unique_ptr<mx::ui::Row>(title_row));
+
+  auto* path = new mx::ui::Label();
+  path->set_name("path");
+  path->font_size(11.f)
+      .color(mx::ui::Theme::Active().text_muted)
+      .fill_width()
+      .fixed_height(16.f);
+  mid->AddChild(std::unique_ptr<mx::ui::Label>(path));
+
+  auto* sum = new mx::ui::Label();
+  sum->set_name("sum");
+  sum->font_size(11.f)
+      .color(mx::ui::Theme::Active().text_muted)
+      .fill_width()
+      .fixed_height(16.f);
+  mid->AddChild(std::unique_ptr<mx::ui::Label>(sum));
+  row->AddChild(std::unique_ptr<mx::ui::Column>(mid));
+
+  auto* en = new mx::ui::Switch();
+  en->set_name("enable");
+  en->fixed_width(44.f).fixed_height(28.f);
+  row->AddChild(std::unique_ptr<mx::ui::Switch>(en));
+
+  auto* status = new mx::ui::Label();
+  status->set_name("status");
+  status->font_size(11.f).fixed_width(48.f).fixed_height(20.f);
+  row->AddChild(std::unique_ptr<mx::ui::Label>(status));
+
+  auto* policy_btn = new mx::ui::Button();
+  policy_btn->set_name("policy");
+  policy_btn->text(L"换策略").preferred_size(64.f, 32.f);
+  row->AddChild(std::unique_ptr<mx::ui::Button>(policy_btn));
+
+  auto* unbind_btn = new mx::ui::Button();
+  unbind_btn->set_name("unbind");
+  unbind_btn->text(L"解除").preferred_size(56.f, 32.f);
+  row->AddChild(std::unique_ptr<mx::ui::Button>(unbind_btn));
+
+  card->AddChild(std::unique_ptr<mx::ui::Row>(row));
+  return std::unique_ptr<mx::ui::Node>(card);
+}
+
+struct AppsPageState;
+void BindAppListRow(int index, mx::ui::Node& root, const mx::ui::ItemListRowState& state,
+                    const std::shared_ptr<AppsPageState>& self);
+
 struct AppsPageState {
   UsageControlConfig* usage = nullptr;
   std::vector<ShortcutEntry>* apps = nullptr;
+  std::vector<std::string>* fav_ids = nullptr;
+  std::vector<std::string>* system_ids = nullptr;
+  std::vector<std::string>* custom_ids = nullptr;
   mx::ui::Window* window = nullptr;
-  mx::ui::ScrollView* list_sv = nullptr;
+  mx::ui::ItemList* app_list = nullptr;
   mx::ui::TextField* search = nullptr;
+  mx::ui::Combo* source_filter = nullptr;
   mx::ui::Combo* filter = nullptr;
   mx::ui::Button* apply_btn = nullptr;
+  mx::ui::Button* select_toggle = nullptr;
   mx::ui::Label* count_lab = nullptr;
   mx::ui::Button* man_toggle = nullptr;
   mx::ui::Column* man_card = nullptr;
+  std::vector<AppUsageRowData> visible_rows;
+  bool binding_rows_ = false;
   std::shared_ptr<std::vector<std::string>> selected =
       std::make_shared<std::vector<std::string>>();
 
@@ -312,16 +483,19 @@ struct AppsPageState {
   }
 
   void SyncBatchChrome();
+  void SyncSelectToggle();
+  bool AllVisibleSelected() const;
+  void RebuildVisibleRows();
   void RefreshList(const std::shared_ptr<AppsPageState>& self);
+  void SelectAllVisible(const std::shared_ptr<AppsPageState>& self);
   void ClearSelection(const std::shared_ptr<AppsPageState>& self);
+  void ToggleSelectAllVisible(const std::shared_ptr<AppsPageState>& self);
   void ApplyPolicyToSelected(const std::shared_ptr<AppsPageState>& self,
                              const std::string& policy_id);
   void SetEnabledOnSelected(const std::shared_ptr<AppsPageState>& self, bool on);
   void UnbindSelected(const std::shared_ptr<AppsPageState>& self);
   void ShowBatchApplyMenu(const std::shared_ptr<AppsPageState>& self,
                           mx::ui::Button* anchor);
-  void ShowBatchMoreMenu(const std::shared_ptr<AppsPageState>& self,
-                         mx::ui::Button* anchor);
   void Toast(const wchar_t* msg);
 };
 
@@ -329,23 +503,84 @@ void AppsPageState::Toast(const wchar_t* msg) {
   if (!window || !msg) {
     return;
   }
-  auto toast = std::make_unique<mx::ui::Toast>();
-  toast->text(msg).variant(mx::ui::ToastVariant::Info).duration_sec(1.5f);
-  window->ShowToast(std::move(toast));
+  window->ShowToast(MakeAppToast(msg, AppToastKind::Info, 1.5f));
 }
 
 void AppsPageState::SyncBatchChrome() {
-  if (apply_btn && selected) {
-    wchar_t buf[64];
-    swprintf_s(buf, L"批量应用（%u）", static_cast<unsigned>(selected->size()));
-    apply_btn->text(buf);
-    apply_btn->Invalidate();
+  SyncSelectToggle();
+}
+
+bool AppsPageState::AllVisibleSelected() const {
+  if (!selected || !usage || !apps) {
+    return false;
+  }
+  const std::wstring q =
+      search ? ToLowerCopy(search->text()) : std::wstring();
+  const int status_idx = filter ? filter->selected() : 0;
+  const int source_idx = source_filter ? source_filter->selected() : 0;
+  const std::set<std::string> fav = IdSetFrom(fav_ids);
+  const std::set<std::string> system = IdSetFrom(system_ids);
+  const std::set<std::string> custom = IdSetFrom(custom_ids);
+  const std::vector<std::string> ids = CollectVisibleAppIds(
+      *usage, *apps, q, status_idx, source_idx, fav, system, custom);
+  if (ids.empty()) {
+    return false;
+  }
+  for (size_t i = 0; i < ids.size(); ++i) {
+    if (!IsSelected(ids[i])) {
+      return false;
+    }
+  }
+  return true;
+}
+
+void AppsPageState::SyncSelectToggle() {
+  if (!select_toggle) {
+    return;
+  }
+  const unsigned n =
+      selected ? static_cast<unsigned>(selected->size()) : 0u;
+  wchar_t buf[64];
+  if (AllVisibleSelected()) {
+    swprintf_s(buf, L"去全选（%u）", n);
+  } else {
+    swprintf_s(buf, L"全选（%u）", n);
+  }
+  select_toggle->text(buf);
+  select_toggle->Invalidate();
+}
+
+void AppsPageState::ToggleSelectAllVisible(const std::shared_ptr<AppsPageState>& self) {
+  if (AllVisibleSelected()) {
+    ClearSelection(self);
+  } else {
+    SelectAllVisible(self);
   }
 }
 
 void AppsPageState::ClearSelection(const std::shared_ptr<AppsPageState>& self) {
   if (selected) {
     selected->clear();
+  }
+  SyncBatchChrome();
+  RefreshList(self);
+}
+
+void AppsPageState::SelectAllVisible(const std::shared_ptr<AppsPageState>& self) {
+  if (!selected || !usage || !apps) {
+    return;
+  }
+  const std::wstring q =
+      search ? ToLowerCopy(search->text()) : std::wstring();
+  const int status_idx = filter ? filter->selected() : 0;
+  const int source_idx = source_filter ? source_filter->selected() : 0;
+  const std::set<std::string> fav = IdSetFrom(fav_ids);
+  const std::set<std::string> system = IdSetFrom(system_ids);
+  const std::set<std::string> custom = IdSetFrom(custom_ids);
+  const std::vector<std::string> ids = CollectVisibleAppIds(
+      *usage, *apps, q, status_idx, source_idx, fav, system, custom);
+  for (size_t i = 0; i < ids.size(); ++i) {
+    SetSelected(ids[i], true);
   }
   SyncBatchChrome();
   RefreshList(self);
@@ -437,53 +672,31 @@ void AppsPageState::ShowBatchApplyMenu(
                      std::move(items));
 }
 
-void AppsPageState::ShowBatchMoreMenu(
-    const std::shared_ptr<AppsPageState>& self, mx::ui::Button* anchor) {
-  if (!window || !window->hwnd() || !anchor) {
-    return;
-  }
-  if (!selected || selected->empty()) {
-    Toast(L"请先勾选应用");
-    return;
-  }
-  std::vector<ShellPopupItem> items;
-  items.push_back({L"启用管控", [self] {
-                     self->DeferUi([self] { self->SetEnabledOnSelected(self, true); });
-                   }});
-  items.push_back({L"关闭管控", [self] {
-                     self->DeferUi([self] { self->SetEnabledOnSelected(self, false); });
-                   }});
-  items.push_back({L"", nullptr, true});
-  items.push_back({L"解除管控", [self] {
-                     self->DeferUi([self] { self->UnbindSelected(self); });
-                   }});
-  ShowShellPopupMenu(window->hwnd(), ScreenPointBelowNode(window, anchor),
-                     std::move(items));
-}
-
-void AppsPageState::RefreshList(const std::shared_ptr<AppsPageState>& self) {
-  if (!list_sv || !usage || !apps) {
+void AppsPageState::RebuildVisibleRows() {
+  visible_rows.clear();
+  if (!usage || !apps) {
     return;
   }
   const std::wstring q =
       search ? ToLowerCopy(search->text()) : std::wstring();
-  const int filter_idx = filter ? filter->selected() : 0;
+  const int status_idx = filter ? filter->selected() : 0;
+  const int source_idx = source_filter ? source_filter->selected() : 0;
+  const std::set<std::string> fav = IdSetFrom(fav_ids);
+  const std::set<std::string> system = IdSetFrom(system_ids);
+  const std::set<std::string> custom = IdSetFrom(custom_ids);
 
-  struct RowData {
-    ShortcutEntry sc;
-    std::string app_id;
-    bool controlled = false;
-    bool manual = false;
-  };
-  std::vector<RowData> rows;
   for (size_t i = 0; i < apps->size(); ++i) {
-    RowData r;
-    r.sc = (*apps)[i];
-    r.app_id = NormalizeUsageAppId(r.sc.path);
-    if (r.app_id.empty()) {
+    const std::string app_id = NormalizeUsageAppId((*apps)[i].path);
+    if (app_id.empty()) {
       continue;
     }
-    r.controlled = FindUsageBinding(*usage, r.app_id) != nullptr;
+    if (!PassesSourceFilter(source_idx, app_id, fav, system, custom)) {
+      continue;
+    }
+    AppUsageRowData r;
+    r.sc = (*apps)[i];
+    r.app_id = app_id;
+    r.controlled = FindUsageBinding(*usage, app_id) != nullptr;
     r.manual = PathInCatalog(*usage, r.sc.path);
     if (!q.empty()) {
       const std::wstring title = ToLowerCopy(r.sc.title);
@@ -492,184 +705,213 @@ void AppsPageState::RefreshList(const std::shared_ptr<AppsPageState>& self) {
         continue;
       }
     }
-    if (filter_idx == 1 && !r.controlled) {
+    if (status_idx == 1 && !r.controlled) {
       continue;
     }
-    if (filter_idx == 2 && r.controlled) {
+    if (status_idx == 2 && r.controlled) {
       continue;
     }
-    rows.push_back(r);
+    visible_rows.push_back(std::move(r));
   }
-  std::stable_sort(rows.begin(), rows.end(), [](const RowData& a, const RowData& b) {
-    if (a.controlled != b.controlled) {
-      return a.controlled && !b.controlled;
-    }
-    return a.sc.title < b.sc.title;
-  });
+  std::stable_sort(visible_rows.begin(), visible_rows.end(),
+                   [](const AppUsageRowData& a, const AppUsageRowData& b) {
+                     if (a.controlled != b.controlled) {
+                       return a.controlled && !b.controlled;
+                     }
+                     return a.sc.title < b.sc.title;
+                   });
+}
 
-  if (count_lab) {
-    count_lab->text(std::to_wstring(rows.size()));
+void BindAppListRow(int index, mx::ui::Node& root, const mx::ui::ItemListRowState& state,
+                    const std::shared_ptr<AppsPageState>& self) {
+  if (!self || index < 0 ||
+      index >= static_cast<int>(self->visible_rows.size()) || !self->usage) {
+    return;
+  }
+  struct BindGuard {
+    std::shared_ptr<AppsPageState> st;
+    bool prev = false;
+    explicit BindGuard(const std::shared_ptr<AppsPageState>& s) : st(s) {
+      if (st) {
+        prev = st->binding_rows_;
+        st->binding_rows_ = true;
+      }
+    }
+    ~BindGuard() {
+      if (st) {
+        st->binding_rows_ = prev;
+      }
+    }
+  } guard(self);
+
+  const AppUsageRowData& r = self->visible_rows[static_cast<size_t>(index)];
+  const std::string app_id = r.app_id;
+  UsageBinding* bind = FindUsageBindingMutable(self->usage, app_id);
+  const UsagePolicy* pol =
+      bind ? FindUsagePolicy(*self->usage, bind->policyId) : nullptr;
+  const int used = UsedMinutesToday(*self->usage, app_id);
+  const bool blocked =
+      bind && bind->enabled && pol &&
+      IsUsageBlocked(*self->usage, app_id, LocalMinutesNow(), LocalDayString());
+  const bool picked = self->IsSelected(app_id);
+  const auto& th = mx::ui::Theme::Active();
+
+  if (mx::ui::Node* card = root.FindByName("card")) {
+    if (picked || state.hovered) {
+      card->bg(th.accent_soft);
+    } else {
+      card->bg((index % 2 == 0) ? th.surface : th.surface_alt);
+    }
   }
 
-  auto col = std::make_unique<mx::ui::Column>();
-  col->spacing(8.f).fill_width().hug_height();
-
-  for (size_t i = 0; i < rows.size(); ++i) {
-    const RowData& r = rows[i];
-    const std::string app_id = r.app_id;
-    UsageBinding* bind = FindUsageBindingMutable(usage, app_id);
-    const UsagePolicy* pol =
-        bind ? FindUsagePolicy(*usage, bind->policyId) : nullptr;
-    const int used = UsedMinutesToday(*usage, app_id);
-    const bool blocked =
-        bind && bind->enabled && pol &&
-        IsUsageBlocked(*usage, app_id, LocalMinutesNow(), LocalDayString());
-    const bool picked = IsSelected(app_id);
-
-    auto* card = new mx::ui::Column();
-    card->padding(10.f).spacing(0.f).fill_width().hug_height();
-    card->bg(mx::ui::Theme::Active().surface);
-    if (picked) {
-      // Accent edge via accent_soft fill (prototype uses accent border).
-      card->bg(mx::ui::Theme::Active().accent_soft);
-    }
-
-    auto* row = new mx::ui::Row();
-    row->spacing(10.f).fill_width().hug_height().v_align(mx::ui::Align::Center);
-
-    auto* sel = new mx::ui::Checkbox();
-    sel->checked(picked).fixed_width(22.f).fixed_height(22.f);
+  if (mx::ui::Checkbox* sel = FindNode<mx::ui::Checkbox>(root, "sel")) {
+    sel->on_changed({});
+    sel->checked(picked);
     sel->on_changed([self, app_id](bool on) {
+      if (self->binding_rows_) {
+        return;
+      }
       self->SetSelected(app_id, on);
       self->SyncBatchChrome();
-      self->DeferUi([self] { self->RefreshList(self); });
+      self->DeferUi([self] {
+        if (self->app_list) {
+          self->app_list->InvalidateBinds();
+          self->app_list->Invalidate();
+        }
+      });
     });
-    row->AddChild(std::unique_ptr<mx::ui::Checkbox>(sel));
+  }
 
-    auto* icon = new mx::ui::Label();
-    icon->text(L"").fixed_width(36.f).fixed_height(36.f);
-    icon->bg(mx::ui::Theme::Active().surface_alt);
-    row->AddChild(std::unique_ptr<mx::ui::Label>(icon));
-
-    auto* mid = new mx::ui::Column();
-    mid->spacing(2.f).fill_width().hug_height().weight(1.f);
-    auto* title_row = new mx::ui::Row();
-    title_row->spacing(8.f).fill_width().fixed_height(20.f).v_align(mx::ui::Align::Center);
-    auto* title = new mx::ui::Label();
-    title->text(r.sc.title).font_size(13.f).fill_width().fixed_height(20.f);
-    title_row->AddChild(std::unique_ptr<mx::ui::Label>(title));
-    if (r.manual) {
-      auto* man = new mx::ui::Label();
-      man->text(L"手动")
-          .font_size(11.f)
-          .color(mx::ui::Theme::Active().accent)
-          .fixed_width(36.f)
-          .fixed_height(18.f);
-      title_row->AddChild(std::unique_ptr<mx::ui::Label>(man));
-    }
-    mid->AddChild(std::unique_ptr<mx::ui::Row>(title_row));
-
-    auto* path = new mx::ui::Label();
-    path->text(r.sc.path)
-        .font_size(11.f)
-        .color(mx::ui::Theme::Active().text_muted)
-        .fill_width()
-        .fixed_height(16.f);
-    mid->AddChild(std::unique_ptr<mx::ui::Label>(path));
-
-    auto* sum = new mx::ui::Label();
+  if (mx::ui::Label* title = FindNode<mx::ui::Label>(root, "title")) {
+    title->text(r.sc.title);
+  }
+  if (mx::ui::Label* manual = FindNode<mx::ui::Label>(root, "manual")) {
+    manual->set_visible(r.manual);
+  }
+  if (mx::ui::Label* path = FindNode<mx::ui::Label>(root, "path")) {
+    path->text(r.sc.path);
+  }
+  if (mx::ui::Label* sum = FindNode<mx::ui::Label>(root, "sum")) {
     if (bind && pol) {
       wchar_t line[320];
       swprintf_s(line, L"策略 %s · %d/%d分 · %s · %s%s", pol->name.c_str(), used,
-                 pol->dailyLimitMinutes, FormatWindowsShort(pol->windows).c_str(),
-                 MeterShort(pol->meterMode).c_str(),
-                 bind->enabled ? L"" : L" · 已关闭");
+                   pol->dailyLimitMinutes, FormatWindowsShort(pol->windows).c_str(),
+                   MeterShort(pol->meterMode).c_str(),
+                   bind->enabled ? L"" : L" · 已关闭");
       sum->text(line);
     } else {
       sum->text(L"未管控");
     }
-    sum->font_size(11.f)
-        .color(mx::ui::Theme::Active().text_muted)
-        .fill_width()
-        .fixed_height(16.f);
-    mid->AddChild(std::unique_ptr<mx::ui::Label>(sum));
-    row->AddChild(std::unique_ptr<mx::ui::Column>(mid));
+  }
 
+  if (mx::ui::Switch* en = FindNode<mx::ui::Switch>(root, "enable")) {
     if (bind) {
-      auto* en = new mx::ui::Switch();
-      en->on(bind->enabled).fixed_width(44.f).fixed_height(28.f);
+      en->set_visible(true);
+      en->on_changed({});
+      en->on(bind->enabled);
       en->on_changed([self, app_id](bool on) {
+        if (self->binding_rows_) {
+          return;
+        }
         if (UsageBinding* b = FindUsageBindingMutable(self->usage, app_id)) {
           b->enabled = on;
         }
         self->DeferUi([self] { self->RefreshList(self); });
       });
-      row->AddChild(std::unique_ptr<mx::ui::Switch>(en));
-    }
-
-    auto* status = new mx::ui::Label();
-    status->font_size(11.f).fixed_width(48.f).fixed_height(20.f);
-    if (blocked) {
-      status->text(L"已锁定").color(mx::ui::Theme::Active().warning);
-    } else if (bind && bind->enabled) {
-      status->text(L"启用").color(mx::ui::Theme::Active().accent);
-    } else if (bind) {
-      status->text(L"关闭").color(mx::ui::Theme::Active().text_muted);
     } else {
-      status->text(L"—").color(mx::ui::Theme::Active().text_muted);
+      en->set_visible(false);
     }
-    row->AddChild(std::unique_ptr<mx::ui::Label>(status));
-
-    if (bind) {
-      row->AddChild(std::unique_ptr<mx::ui::Button>(MakeBtn(
-          L"换策略", 64.f, [self, app_id] {
-            if (!self->window || !self->window->hwnd() || !self->usage) {
-              return;
-            }
-            std::vector<ShellPopupItem> items;
-            if (self->usage->policies.empty()) {
-              items.push_back({L"（请先新建策略）", [] {}});
-            } else {
-              for (size_t pi = 0; pi < self->usage->policies.size(); ++pi) {
-                const std::string pid = self->usage->policies[pi].id;
-                items.push_back({self->usage->policies[pi].name, [self, app_id, pid] {
-                                   if (UsageBinding* b =
-                                           FindUsageBindingMutable(self->usage, app_id)) {
-                                     b->policyId = pid;
-                                   }
-                                   self->DeferUi([self] { self->RefreshList(self); });
-                                 }});
-              }
-            }
-            POINT pt = {};
-            GetCursorPos(&pt);
-            ShowShellPopupMenu(self->window->hwnd(), pt, std::move(items));
-          })));
-
-      row->AddChild(std::unique_ptr<mx::ui::Button>(MakeBtn(
-          L"解除", 56.f, [self, app_id] {
-            if (!self->usage) {
-              return;
-            }
-            self->usage->bindings.erase(
-                std::remove_if(self->usage->bindings.begin(), self->usage->bindings.end(),
-                               [&app_id](const UsageBinding& b) {
-                                 return b.appId == app_id;
-                               }),
-                self->usage->bindings.end());
-            self->SetSelected(app_id, false);
-            self->SyncBatchChrome();
-            self->DeferUi([self] { self->RefreshList(self); });
-          })));
-    }
-
-    card->AddChild(std::unique_ptr<mx::ui::Row>(row));
-    col->AddChild(std::unique_ptr<mx::ui::Column>(card));
   }
 
-  list_sv->set_content(std::move(col));
-  if (window) {
-    window->RequestLayout();
+  if (mx::ui::Label* status = FindNode<mx::ui::Label>(root, "status")) {
+    if (blocked) {
+      status->text(L"已锁定").color(th.warning);
+    } else if (bind && bind->enabled) {
+      status->text(L"启用").color(th.accent);
+    } else if (bind) {
+      status->text(L"关闭").color(th.text_muted);
+    } else {
+      status->text(L"—").color(th.text_muted);
+    }
+  }
+
+  if (mx::ui::Button* policy_btn = FindNode<mx::ui::Button>(root, "policy")) {
+    if (bind) {
+      policy_btn->set_visible(true);
+      policy_btn->on_click([self, app_id] {
+        if (!self->window || !self->window->hwnd() || !self->usage) {
+          return;
+        }
+        std::vector<ShellPopupItem> items;
+        if (self->usage->policies.empty()) {
+          items.push_back({L"（请先新建策略）", [] {}});
+        } else {
+          for (size_t pi = 0; pi < self->usage->policies.size(); ++pi) {
+            const std::string pid = self->usage->policies[pi].id;
+            items.push_back({self->usage->policies[pi].name, [self, app_id, pid] {
+                               if (UsageBinding* b =
+                                       FindUsageBindingMutable(self->usage, app_id)) {
+                                 b->policyId = pid;
+                               }
+                               self->DeferUi([self] { self->RefreshList(self); });
+                             }});
+          }
+        }
+        POINT pt = {};
+        GetCursorPos(&pt);
+        ShowShellPopupMenu(self->window->hwnd(), pt, std::move(items));
+      });
+    } else {
+      policy_btn->set_visible(false);
+    }
+  }
+
+  if (mx::ui::Button* unbind_btn = FindNode<mx::ui::Button>(root, "unbind")) {
+    if (bind) {
+      unbind_btn->set_visible(true);
+      unbind_btn->on_click([self, app_id] {
+        if (!self->usage) {
+          return;
+        }
+        self->usage->bindings.erase(
+            std::remove_if(self->usage->bindings.begin(), self->usage->bindings.end(),
+                           [&app_id](const UsageBinding& b) {
+                             return b.appId == app_id;
+                           }),
+            self->usage->bindings.end());
+        self->SetSelected(app_id, false);
+        self->SyncBatchChrome();
+        self->DeferUi([self] { self->RefreshList(self); });
+      });
+    } else {
+      unbind_btn->set_visible(false);
+    }
+  }
+}
+
+void AppsPageState::RefreshList(const std::shared_ptr<AppsPageState>& self) {
+  if (!self) {
+    return;
+  }
+  self->RebuildVisibleRows();
+
+  if (self->count_lab) {
+    self->count_lab->text(std::to_wstring(self->visible_rows.size()));
+  }
+
+  if (self->app_list) {
+    const int n = static_cast<int>(self->visible_rows.size());
+    if (self->app_list->item_count() != n) {
+      self->app_list->set_item_count(n);
+    } else {
+      self->app_list->InvalidateBinds();
+    }
+    self->app_list->Invalidate();
+  }
+
+  self->SyncSelectToggle();
+  if (self->window) {
+    self->window->RequestLayout();
   }
 }
 
@@ -946,15 +1188,7 @@ bool ShowAppUsageToast(const std::wstring& text, AppToastKind kind) {
   if (!w || !w->hwnd() || !IsWindowVisible(w->hwnd())) {
     return false;
   }
-  auto toast = std::make_unique<mx::ui::Toast>();
-  mx::ui::ToastVariant v = mx::ui::ToastVariant::Info;
-  if (kind == AppToastKind::Success) {
-    v = mx::ui::ToastVariant::Success;
-  } else if (kind == AppToastKind::Danger) {
-    v = mx::ui::ToastVariant::Danger;
-  }
-  toast->text(text).variant(v).duration_sec(2.2f);
-  w->ShowToast(std::move(toast));
+  w->ShowToast(MakeAppToast(text, kind));
   return true;
 }
 
@@ -972,7 +1206,8 @@ void ShowAppUsageWindow() {
   g_session.reset();
   g_session = std::make_unique<AppUsageSession>();
   if (g_cb.load) {
-    g_cb.load(&g_session->usage, &g_session->apps);
+    g_cb.load(&g_session->usage, &g_session->apps, &g_session->fav_ids,
+              &g_session->system_ids, &g_session->custom_ids);
   }
 
   g_session->window = std::make_unique<mx::ui::Window>();
@@ -1012,6 +1247,9 @@ void ShowAppUsageWindow() {
   auto apps_st = std::make_shared<AppsPageState>();
   apps_st->usage = &usage;
   apps_st->apps = &apps;
+  apps_st->fav_ids = &g_session->fav_ids;
+  apps_st->system_ids = &g_session->system_ids;
+  apps_st->custom_ids = &g_session->custom_ids;
   apps_st->window = &window;
 
   auto* apps_page = new mx::ui::Column();
@@ -1035,8 +1273,20 @@ void ShowAppUsageWindow() {
   apps_st->search = search;
   tool->AddChild(std::unique_ptr<mx::ui::TextField>(search));
 
+  auto* source_filter = new mx::ui::Combo();
+  source_filter->items({L"全部", L"常用", L"系统", L"自定义"})
+      .fixed_width(100.f)
+      .fixed_height(32.f);
+  source_filter->selected(0);
+  source_filter->BindWindow(&window);
+  source_filter->on_changed([apps_st](int) {
+    apps_st->DeferUi([apps_st] { apps_st->RefreshList(apps_st); });
+  });
+  apps_st->source_filter = source_filter;
+  tool->AddChild(std::unique_ptr<mx::ui::Combo>(source_filter));
+
   auto* filter = new mx::ui::Combo();
-  filter->items({L"全部", L"已管控", L"未管控"}).fixed_width(110.f).fixed_height(32.f);
+  filter->items({L"全部状态", L"已管控", L"未管控"}).fixed_width(110.f).fixed_height(32.f);
   filter->selected(0);
   filter->BindWindow(&window);
   filter->on_changed([apps_st](int) {
@@ -1077,38 +1327,65 @@ void ShowAppUsageWindow() {
   auto* batch = new mx::ui::Row();
   batch->spacing(8.f).fill_width().fixed_height(32.f).v_align(mx::ui::Align::Center);
 
+  // Fixed widths: labels change (count / 去全选) but layout stays stable.
+  constexpr float kSelectBtnW = 110.f;
+  constexpr float kBatchBtnW = 100.f;
+  constexpr auto kBatchBtnStyle = mx::ui::ButtonVariant::Secondary;
+
+  auto* select_btn = MakeBtn(L"全选（0）", kSelectBtnW, [apps_st] {
+    apps_st->DeferUi([apps_st] { apps_st->ToggleSelectAllVisible(apps_st); });
+  }, kBatchBtnStyle);
+  apps_st->select_toggle = select_btn;
+  batch->AddChild(std::unique_ptr<mx::ui::Button>(select_btn));
+
   auto* apply_btn = MakeBtn(
-      L"批量应用（0）", 120.f,
+      L"应用策略", kBatchBtnW,
       [apps_st] {
         if (!apps_st->apply_btn) {
           return;
         }
         apps_st->ShowBatchApplyMenu(apps_st, apps_st->apply_btn);
       },
-      mx::ui::ButtonVariant::Primary);
+      kBatchBtnStyle);
   apps_st->apply_btn = apply_btn;
   batch->AddChild(std::unique_ptr<mx::ui::Button>(apply_btn));
 
-  auto* more_btn = new mx::ui::Button();
-  more_btn->text(L"更多操作")
-      .preferred_size(90.f, 32.f)
-      .variant(mx::ui::ButtonVariant::Secondary);
-  more_btn->on_click([apps_st, more_btn] {
-    apps_st->ShowBatchMoreMenu(apps_st, more_btn);
-  });
-  batch->AddChild(std::unique_ptr<mx::ui::Button>(more_btn));
-
   batch->AddChild(std::unique_ptr<mx::ui::Button>(MakeBtn(
-      L"清空选择", 90.f, [apps_st] {
-        apps_st->DeferUi([apps_st] { apps_st->ClearSelection(apps_st); });
-      })));
+      L"启用管控", kBatchBtnW, [apps_st] {
+        if (!apps_st->selected || apps_st->selected->empty()) {
+          apps_st->Toast(L"请先勾选应用");
+          return;
+        }
+        apps_st->DeferUi([apps_st] { apps_st->SetEnabledOnSelected(apps_st, true); });
+      }, kBatchBtnStyle)));
+  batch->AddChild(std::unique_ptr<mx::ui::Button>(MakeBtn(
+      L"关闭管控", kBatchBtnW, [apps_st] {
+        if (!apps_st->selected || apps_st->selected->empty()) {
+          apps_st->Toast(L"请先勾选应用");
+          return;
+        }
+        apps_st->DeferUi([apps_st] { apps_st->SetEnabledOnSelected(apps_st, false); });
+      }, kBatchBtnStyle)));
+  batch->AddChild(std::unique_ptr<mx::ui::Button>(MakeBtn(
+      L"解除管控", kBatchBtnW, [apps_st] {
+        if (!apps_st->selected || apps_st->selected->empty()) {
+          apps_st->Toast(L"请先勾选应用");
+          return;
+        }
+        apps_st->DeferUi([apps_st] { apps_st->UnbindSelected(apps_st); });
+      }, kBatchBtnStyle)));
   batch_card->AddChild(std::unique_ptr<mx::ui::Row>(batch));
   apps_page->AddChild(std::unique_ptr<mx::ui::Column>(batch_card));
 
-  auto* apps_list_sv = new mx::ui::ScrollView();
-  apps_list_sv->fill_width().fill_height();
-  apps_st->list_sv = apps_list_sv;
-  apps_page->AddChild(std::unique_ptr<mx::ui::ScrollView>(apps_list_sv));
+  auto* apps_list = new mx::ui::ItemList();
+  apps_list->row_height(88.f).row_padding(4.f).overscan(3).fill_width().fill_height();
+  apps_list->item_template_factory([]() { return MakeAppListRowTemplate(); });
+  apps_list->on_bind_item([apps_st](int index, mx::ui::Node& root,
+                                      const mx::ui::ItemListRowState& state) {
+    BindAppListRow(index, root, state, apps_st);
+  });
+  apps_st->app_list = apps_list;
+  apps_page->AddChild(std::unique_ptr<mx::ui::ItemList>(apps_list));
 
   auto* man_card = new mx::ui::Column();
   man_card->padding(10.f).spacing(8.f).fill_width().hug_height();
@@ -1165,15 +1442,27 @@ void ShowAppUsageWindow() {
         c.path = sc.path;
         c.manual = true;
         apps_st->usage->catalog.push_back(c);
+        if (apps_st->custom_ids) {
+          const std::string id = NormalizeUsageAppId(sc.path);
+          if (!id.empty()) {
+            bool found = false;
+            for (size_t i = 0; i < apps_st->custom_ids->size(); ++i) {
+              if ((*apps_st->custom_ids)[i] == id) {
+                found = true;
+                break;
+              }
+            }
+            if (!found) {
+              apps_st->custom_ids->push_back(id);
+            }
+          }
+        }
         path_f->set_text(L"");
         name_f->set_text(L"");
         apps_st->RefreshList(apps_st);
         if (apps_st->window) {
-          auto toast = std::make_unique<mx::ui::Toast>();
-          toast->text(L"已加入应用列表")
-              .variant(mx::ui::ToastVariant::Info)
-              .duration_sec(1.5f);
-          apps_st->window->ShowToast(std::move(toast));
+          apps_st->window->ShowToast(
+              MakeAppToast(L"已加入应用列表", AppToastKind::Info, 1.5f));
         }
       },
       mx::ui::ButtonVariant::Primary)));
@@ -1381,16 +1670,12 @@ void ShowAppUsageWindow() {
   auto* foot = new mx::ui::Row();
   foot->spacing(10.f).h_align(mx::ui::Align::Center).fill_width().fixed_height(48.f);
   foot->AddChild(std::unique_ptr<mx::ui::Button>(MakeBtn(
-      L"保存并关闭", 140.f,
+      L"保存", 100.f,
       [] {
         if (g_session && g_cb.save) {
           g_cb.save(g_session->usage);
         }
-        if (mx::ui::Window* w = UsageHost()) {
-          w->Defer([] { CloseAppUsageWindow(); });
-        } else {
-          CloseAppUsageWindow();
-        }
+        ShowAppUsageToast(L"已保存", AppToastKind::Success);
       },
       mx::ui::ButtonVariant::Primary)));
   foot->AddChild(std::unique_ptr<mx::ui::Button>(MakeBtn(L"取消", 100.f, [] {

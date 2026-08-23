@@ -15,12 +15,39 @@ bool IsWindowSwitcherOpen();
 // Bring |hwnd| to the foreground (same technique as the switcher).
 void ActivateHwnd(HWND hwnd);
 
+// Taskbar pin: single-window toggle — restore/show if hidden, minimize if
+// already foreground, otherwise activate.
+void ToggleAppWindowFromTaskbar(HWND hwnd);
+
 // Alt-Tab-style windows for an app path (exact id, WindowsApps family, or AUMID).
 std::vector<HWND> EnumWindowsForAppPath(const std::wstring& path);
 
+// Shared window classification for switcher / show-desktop.
+bool IsAltTabCandidate(HWND hwnd);
+bool IsShellUiHwnd(HWND hwnd);
+
+// Post WM_CLOSE to each window returned by EnumWindowsForAppPath.
+void CloseWindowsForAppPath(const std::wstring& path);
+
+struct AltTabAppGroup {
+  std::string app_id;
+  std::wstring path;
+  std::wstring title;
+  std::vector<HWND> hwnds;
+};
+
+// Alt-Tab candidates grouped by usage app id (session first-seen order).
+std::vector<AltTabAppGroup> CollectAltTabAppGroups();
+
+enum class SwitcherPlacement {
+  NearAnchor,     // Above taskbar chip / pin (default).
+  CenterOnScreen  // Center on monitor work area (e.g. from apps panel).
+};
+
 // Open switcher UI filtered to |path|. No-op if none.
 void ShowAppWindowPicker(HWND strip_hwnd, const RECT& anchor_screen,
-                         const std::wstring& path);
+                         const std::wstring& path,
+                         SwitcherPlacement placement = SwitcherPlacement::NearAnchor);
 
 }  // namespace ui
 }  // namespace family_shell

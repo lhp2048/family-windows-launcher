@@ -652,6 +652,28 @@ class AppsGrid : public mx::ui::UserControl {
     return -1;
   }
 
+  RECT CellAnchorScreen(int index) const {
+    HWND hwnd = g_window ? g_window->hwnd() : nullptr;
+    RECT empty = {};
+    if (!hwnd || !g_window) {
+      return empty;
+    }
+    ContentMetrics m = ComputeMetrics();
+    const mx::RectF cell = CellRect(index, m);
+    // Match DrawCell icon placement; bounds are client DIP (see PinScreenRect).
+    const float icon_cx = cell.x + cell.w * 0.5f;
+    const float icon_cy = cell.y + 8.f + static_cast<float>(kIconSize) * 0.5f;
+    const float dpi = g_window->dpi();
+    POINT pt = {static_cast<LONG>(mx::PxFromDip(icon_cx, dpi)),
+                static_cast<LONG>(mx::PxFromDip(icon_cy, dpi))};
+    ClientToScreen(hwnd, &pt);
+    empty.left = pt.x - 20;
+    empty.top = pt.y - 20;
+    empty.right = pt.x + 20;
+    empty.bottom = pt.y + 20;
+    return empty;
+  }
+
   void LaunchIndex(int index) {
     std::wstring title;
     std::wstring path;
@@ -659,7 +681,7 @@ class AppsGrid : public mx::ui::UserControl {
       return;
     }
     if (g_cb.on_launch) {
-      g_cb.on_launch(path);
+      g_cb.on_launch(path, CellAnchorScreen(index));
     }
   }
 
@@ -746,9 +768,9 @@ class AppsGrid : public mx::ui::UserControl {
 
     const bool fav = g_cb.is_favorite && g_cb.is_favorite(path);
     std::vector<ShellPopupItem> items;
-    items.push_back({L"打开", [path] {
+    items.push_back({L"打开", [path, index, this] {
                        if (g_cb.on_launch) {
-                         g_cb.on_launch(path);
+                         g_cb.on_launch(path, CellAnchorScreen(index));
                        }
                      }});
     items.push_back({fav ? L"取消常用" : L"加入常用", [this, path] {
@@ -962,11 +984,8 @@ void EnsureWindow(bool force_recreate) {
         }
         SyncHeaderUi();
         if (g_window) {
-          auto toast = std::make_unique<mx::ui::Toast>();
-          toast->text(L"正在刷新应用列表")
-              .variant(mx::ui::ToastVariant::Info)
-              .duration_sec(1.5f);
-          g_window->ShowToast(std::move(toast));
+          g_window->ShowToast(
+              MakeAppToast(L"正在刷新应用列表", mx::ui::ToastVariant::Info, 1.5f));
           g_window->Invalidate();
         }
       },
@@ -1093,15 +1112,7 @@ bool ShowAppsToast(const std::wstring& text, AppToastKind kind) {
   if (!IsAppsWindowVisible()) {
     return false;
   }
-  auto toast = std::make_unique<mx::ui::Toast>();
-  mx::ui::ToastVariant v = mx::ui::ToastVariant::Info;
-  if (kind == AppToastKind::Success) {
-    v = mx::ui::ToastVariant::Success;
-  } else if (kind == AppToastKind::Danger) {
-    v = mx::ui::ToastVariant::Danger;
-  }
-  toast->text(text).variant(v).duration_sec(2.2f);
-  g_window->ShowToast(std::move(toast));
+  g_window->ShowToast(MakeAppToast(text, kind));
   return true;
 }
 

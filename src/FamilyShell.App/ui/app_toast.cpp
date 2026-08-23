@@ -24,13 +24,40 @@ mx::ui::ToastVariant ToVariant(AppToastKind kind) {
   return mx::ui::ToastVariant::Info;
 }
 
+void ApplyAppToastPlacement(mx::ui::Toast& toast) {
+  toast.anchor(mx::ui::ToastAnchor::TopCenter).margin(16.f);
+}
+
+std::unique_ptr<mx::ui::Toast> MakeAppToastImpl(const std::wstring& text,
+                                                mx::ui::ToastVariant variant,
+                                                float duration_sec) {
+  auto toast = std::make_unique<mx::ui::Toast>();
+  toast->text(text).variant(variant).duration_sec(duration_sec);
+  ApplyAppToastPlacement(*toast);
+  return toast;
+}
+
+}  // namespace
+
+std::unique_ptr<mx::ui::Toast> MakeAppToast(const std::wstring& text,
+                                            AppToastKind kind,
+                                            float duration_sec) {
+  return MakeAppToastImpl(text, ToVariant(kind), duration_sec);
+}
+
+std::unique_ptr<mx::ui::Toast> MakeAppToast(const std::wstring& text,
+                                            mx::ui::ToastVariant variant,
+                                            float duration_sec) {
+  return MakeAppToastImpl(text, variant, duration_sec);
+}
+
+namespace {
+
 void PresentOn(mx::ui::Window* window, const std::wstring& text, AppToastKind kind) {
   if (!window || !window->hwnd() || !IsWindow(window->hwnd())) {
     return;
   }
-  auto toast = std::make_unique<mx::ui::Toast>();
-  toast->text(text).variant(ToVariant(kind)).duration_sec(2.2f);
-  window->ShowToast(std::move(toast));
+  window->ShowToast(MakeAppToast(text, kind));
 }
 
 mx::ui::Window* EnsureFallbackHost() {
@@ -69,7 +96,7 @@ mx::ui::Window* EnsureFallbackHost() {
     const int w = 420;
     const int h = 96;
     x = mi.rcWork.left + ((mi.rcWork.right - mi.rcWork.left) - w) / 2;
-    y = mi.rcWork.bottom - h - 48;
+    y = mi.rcWork.top + 24;
   }
   SetWindowPos(hwnd, HWND_TOPMOST, x, y, 420, 96, SWP_SHOWWINDOW | SWP_NOACTIVATE);
   return g_toast_host.get();

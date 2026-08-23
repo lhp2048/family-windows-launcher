@@ -9,6 +9,7 @@
 #include <dwmapi.h>
 
 #include "family_shell/usage_control.h"
+#include "ui/app_toast.h"
 
 #include "mx/ui/button.h"
 #include "mx/ui/column.h"
@@ -258,11 +259,8 @@ void ToastForApp(const std::string& app_id, const std::wstring& msg) {
     if (kv.second.app_id != app_id || !kv.second.window) {
       continue;
     }
-    auto toast = std::make_unique<mx::ui::Toast>();
-    toast->text(msg)
-        .variant(mx::ui::ToastVariant::Danger)
-        .duration_sec(2.f);
-    kv.second.window->ShowToast(std::move(toast));
+    kv.second.window->ShowToast(
+        MakeAppToast(msg, AppToastKind::Danger, 2.f));
   }
 }
 

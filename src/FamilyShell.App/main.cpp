@@ -1,4 +1,4 @@
-#include <windows.h>
+﻿#include <windows.h>
 #include <shellapi.h>
 #include <shlobj.h>
 #include <shobjidl.h>
@@ -6,10 +6,15 @@
 #include <commctrl.h>
 #include <commdlg.h>
 #include <objbase.h>
+#include <wtsapi32.h>
+
+#pragma comment(lib, "Wtsapi32.lib")
 
 #include "family_shell/desktop_shell_service.h"
 #include "family_shell/start_menu_enumerator.h"
 #include "ui/task_strip.h"
+#include "ui/crash_reporting.h"
+#include "ui/process_bootstrap.h"
 #include "ui/apps_window.h"
 #include "ui/add_app_dialog.h"
 #include "ui/alert_box.h"
@@ -19,9 +24,16 @@
 #include "ui/shell_popup_menu.h"
 #include "ui/app_usage_window.h"
 #include "ui/usage_overlay.h"
+#include "ui/launch_overlay.h"
 #include "ui/window_switcher.h"
+#include "ui/volume_popup.h"
+#include "ui/calendar_popup.h"
+#include "ui/display_sync.h"
+#include "ui/show_desktop.h"
+#include "ui/wifi_control.h"
 #include "family_shell/usage_control.h"
 #include "message_framework/message_loop.h"
+#include "resource.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -55,8 +67,11 @@ constexpr UINT WM_SHOW_APPS = WM_APP + 4;
 constexpr UINT WM_PIN_ACTIVATE = WM_APP + 5;
 constexpr UINT WM_PIN_TOGGLE = WM_APP + 6;
 constexpr UINT WM_APPLY_SETTINGS = WM_APP + 7;
+constexpr UINT WM_UI_RESUME = WM_APP + 8;
+constexpr UINT WM_UI_DISPLAY_CHANGED = WM_APP + 9;
 constexpr UINT_PTR kTimerShellUi = 3;
 constexpr UINT_PTR kTimerUsage = 4;
+constexpr UINT_PTR kTimerDisplaySync = 5;
 constexpr int kTrayId = 1;
 constexpr int kAppsTabFav = 0;
 constexpr int kAppsTabSystem = 1;
@@ -90,12 +105,21 @@ int MeasureSystemTaskbarHeight() {
   return 48;
 }
 
+HICON LoadAppIcon(int size) {
+  const HINSTANCE hi = GetModuleHandleW(nullptr);
+  const int cx = size > 0 ? size : GetSystemMetrics(SM_CXICON);
+  const int cy = size > 0 ? size : GetSystemMetrics(SM_CYICON);
+  return static_cast<HICON>(
+      LoadImageW(hi, MAKEINTRESOURCEW(IDI_APPICON), IMAGE_ICON, cx, cy, LR_DEFAULTCOLOR));
+}
+
 
 family_shell::DesktopShellService g_service;
 NOTIFYICONDATAW g_tray = {};
 HWND g_host = nullptr;
 HWND g_apps = nullptr;
 HWND g_taskStrip = nullptr;
+bool g_display_sync_scheduled = false;
 HWND g_dialogOwner = nullptr;
 int g_dialogOpen = 0;
 bool g_authPromptOpen = false;
@@ -109,6 +133,8 @@ std::map<std::wstring, HICON> g_iconCache;
 int g_iconCachePx = 0;
 
 void ApplyShellUi();
+void RecoverShellUi(bool defer_wifi);
+void RecoverUiAfterWake();
 void ShowSettings(HWND owner);
 void ShowAppUsage(HWND owner);
 void TickUsageControl();
@@ -124,8 +150,43 @@ void ToggleFavorite(const family_shell::ShortcutEntry& sc);
 bool IsTaskbarPinnedPath(const std::wstring& path);
 void ToggleTaskbarPin(family_shell::ShortcutEntry sc);
 void ActivateOrLaunch(const family_shell::ShortcutEntry& sc, HWND strip,
-                      const RECT& anchor);
+                      const RECT& anchor, bool center_picker = false);
 bool LaunchPath(const std::wstring& path);
+HICON IconForPath(const std::wstring& path, int size);
+void TipToast(const wchar_t* text, family_shell::ui::AppToastKind kind);
+
+bool UsageAllowsLaunch(const family_shell::ShortcutEntry& sc) {
+  const std::string app_id = family_shell::NormalizeUsageAppId(sc.path);
+  if (app_id.empty()) {
+    return true;
+  }
+  const auto reason = family_shell::GetUsageBlockReason(
+      g_service.config().usage, app_id, family_shell::LocalMinutesNow(),
+      family_shell::LocalDayString());
+  if (reason == family_shell::kUsageBlockOutsideWindow) {
+    TipToast(L"该应用当前不在可用时段，可在蒙版上申请临时开放。",
+             family_shell::ui::AppToastKind::Danger);
+    return false;
+  }
+  if (reason == family_shell::kUsageBlockQuotaExhausted) {
+    TipToast(L"该应用今日可用时长已用完，可在蒙版上申请临时加时。",
+             family_shell::ui::AppToastKind::Danger);
+    return false;
+  }
+  return true;
+}
+
+void ColdLaunchWithOverlay(const family_shell::ShortcutEntry& sc, const RECT& anchor) {
+  if (!UsageAllowsLaunch(sc)) {
+    return;
+  }
+  if (!LaunchPath(sc.path)) {
+    TipToast(L"无法启动该应用", family_shell::ui::AppToastKind::Danger);
+    return;
+  }
+  family_shell::ui::ShowLaunchOverlay(sc.path, sc.title, IconForPath(sc.path, 64), anchor);
+}
+
 void HandlePinActivate(size_t index);
 void HandlePinToggle(size_t index);
 void HandlePinReorder(size_t from, size_t to);
@@ -265,21 +326,8 @@ void AddShortcut(HWND owner) {
 }
 
 void LaunchShortcut(const family_shell::ShortcutEntry& sc) {
-  const std::string app_id = family_shell::NormalizeUsageAppId(sc.path);
-  if (!app_id.empty()) {
-    const auto reason = family_shell::GetUsageBlockReason(
-        g_service.config().usage, app_id, family_shell::LocalMinutesNow(),
-        family_shell::LocalDayString());
-    if (reason == family_shell::kUsageBlockOutsideWindow) {
-      TipToast(L"该应用当前不在可用时段，可在蒙版上申请临时开放。",
-               family_shell::ui::AppToastKind::Danger);
-      return;
-    }
-    if (reason == family_shell::kUsageBlockQuotaExhausted) {
-      TipToast(L"该应用今日可用时长已用完，可在蒙版上申请临时加时。",
-               family_shell::ui::AppToastKind::Danger);
-      return;
-    }
+  if (!UsageAllowsLaunch(sc)) {
+    return;
   }
   if (!LaunchPath(sc.path)) {
     TipToast(L"无法启动该应用（商店应用请用包激活）",
@@ -978,35 +1026,23 @@ void HandlePinReorder(size_t from, size_t to) {
 }
 
 void ActivateOrLaunch(const family_shell::ShortcutEntry& sc, HWND strip,
-                      const RECT& anchor) {
-  const std::string app_id = family_shell::NormalizeUsageAppId(sc.path);
-  if (!app_id.empty()) {
-    const auto reason = family_shell::GetUsageBlockReason(
-        g_service.config().usage, app_id, family_shell::LocalMinutesNow(),
-        family_shell::LocalDayString());
-    if (reason == family_shell::kUsageBlockOutsideWindow) {
-      TipToast(L"该应用当前不在可用时段，可在蒙版上申请临时开放。",
-               family_shell::ui::AppToastKind::Danger);
-      return;
-    }
-    if (reason == family_shell::kUsageBlockQuotaExhausted) {
-      TipToast(L"该应用今日可用时长已用完，可在蒙版上申请临时加时。",
-               family_shell::ui::AppToastKind::Danger);
-      return;
-    }
+                      const RECT& anchor, bool center_picker) {
+  if (!UsageAllowsLaunch(sc)) {
+    return;
   }
   const auto hwnds = family_shell::ui::EnumWindowsForAppPath(sc.path);
   if (hwnds.empty()) {
-    if (!LaunchPath(sc.path)) {
-      TipToast(L"无法启动该应用", family_shell::ui::AppToastKind::Danger);
-    }
+    ColdLaunchWithOverlay(sc, anchor);
     return;
   }
   if (hwnds.size() == 1) {
-    family_shell::ui::ActivateHwnd(hwnds[0]);
+    family_shell::ui::ToggleAppWindowFromTaskbar(hwnds[0]);
     return;
   }
-  family_shell::ui::ShowAppWindowPicker(strip, anchor, sc.path);
+  const auto placement = center_picker
+                             ? family_shell::ui::SwitcherPlacement::CenterOnScreen
+                             : family_shell::ui::SwitcherPlacement::NearAnchor;
+  family_shell::ui::ShowAppWindowPicker(strip, anchor, sc.path, placement);
 }
 
 void ShowAppsWindow() {
@@ -1078,16 +1114,19 @@ void InstallAppsWindowBridge() {
     return IconForPath(path, size);
   };
   cb.on_load = []() { StartAppsScan(); };
-  cb.on_launch = [](const std::wstring& path) {
-    for (const auto& sc : AppsVisibleList()) {
-      if (_wcsicmp(sc.path.c_str(), path.c_str()) == 0) {
-        LaunchShortcut(sc);
-        return;
+  cb.on_launch = [](const std::wstring& path, const RECT& anchor_screen) {
+    family_shell::ShortcutEntry sc;
+    for (const auto& item : AppsVisibleList()) {
+      if (_wcsicmp(item.path.c_str(), path.c_str()) == 0) {
+        sc = item;
+        break;
       }
     }
-    family_shell::ShortcutEntry sc;
-    sc.path = path;
-    LaunchShortcut(sc);
+    if (sc.path.empty()) {
+      sc.path = path;
+    }
+    family_shell::ui::HideAppsWindow();
+    ActivateOrLaunch(sc, family_shell::ui::GetTaskStripHwnd(), anchor_screen, true);
   };
   cb.on_toggle_favorite = [](const std::wstring& path) {
     for (const auto& sc : AppsVisibleList()) {
@@ -1154,8 +1193,6 @@ void EnsureTaskStrip(HINSTANCE hi) {
   if (g_mainThreadId != 0 && GetCurrentThreadId() != g_mainThreadId) {
     return;
   }
-  const int sx = GetSystemMetrics(SM_CXSCREEN);
-  const int sy = GetSystemMetrics(SM_CYSCREEN);
   if (g_stripH < 24) {
     g_stripH = MeasureSystemTaskbarHeight();
   }
@@ -1230,7 +1267,23 @@ void EnsureTaskStrip(HINSTANCE hi) {
   cb.on_pin_reorder = [](size_t from, size_t to) {
     HandlePinReorder(from, to);
   };
-  family_shell::ui::ShowTaskStrip(sx, sy, g_stripH, cb);
+  cb.on_running_app_activate = [](const std::wstring& path, const std::wstring& title,
+                                  const RECT& anchor_screen) {
+    family_shell::ShortcutEntry sc;
+    sc.path = path;
+    sc.title = title;
+    g_pendingPinAnchor = anchor_screen;
+    ActivateOrLaunch(sc, family_shell::ui::GetTaskStripHwnd(), anchor_screen);
+  };
+  cb.on_running_app_toggle_pin = [](const std::wstring& path, const std::wstring& title) {
+    family_shell::ShortcutEntry sc;
+    sc.path = path;
+    sc.title = title;
+    ToggleTaskbarPin(sc);
+  };
+  family_shell::ui::SetTaskbarShowRunningApps(g_service.config().taskbarShowRunningApps);
+  family_shell::ui::ShowTaskStrip(g_stripH, cb);
+  family_shell::ui::SetTaskbarTrayConfig(g_service.config().taskbarTray);
   g_taskStrip = family_shell::ui::GetTaskStripHwnd();
 }
 
@@ -1265,6 +1318,32 @@ void ApplyShellUi() {
   }
 }
 
+void RecoverShellUi(bool defer_wifi) {
+  if (defer_wifi) {
+    family_shell::ui::DeferWifiQueryAfterResume();
+  }
+  family_shell::ui::HideVolumePopup();
+  family_shell::ui::HideCalendarPopup();
+  family_shell::ui::HideWindowSwitcher();
+  g_service.desktop().reapplyTaskbarHidden();
+  ApplyShellUi();
+  family_shell::ui::RecoverTaskStripsAfterWake();
+  if (family_shell::ui::IsAppsWindowVisible()) {
+    HWND apps = family_shell::ui::GetAppsWindowHwnd();
+    family_shell::ui::RefreshAppsWindow();
+    if (apps && IsWindow(apps)) {
+      ShowWindow(apps, SW_SHOWNOACTIVATE);
+      SetWindowPos(apps, HWND_TOP, 0, 0, 0, 0,
+                   SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+      PostMessageW(apps, WM_DISPLAYCHANGE, 0, 0);
+    }
+  }
+}
+
+void RecoverUiAfterWake() {
+  RecoverShellUi(true);
+}
+
 void InstallSettingsWindowBridge() {
   family_shell::ui::SettingsWindowCallbacks cb = {};
   cb.load_state = [](family_shell::ui::SettingsState* out) {
@@ -1278,6 +1357,8 @@ void InstallSettingsWindowBridge() {
     out->autostart = c.autostart;
     out->restore_on_exit = c.restoreOnExit;
     out->taskbar_custom = (c.taskbarMode == "custom");
+    out->taskbar_show_running_apps = c.taskbarShowRunningApps;
+    out->taskbar_tray = c.taskbarTray;
   };
   cb.on_apply = [](const family_shell::ui::SettingsState& st) {
     auto& c = g_service.config();
@@ -1287,6 +1368,11 @@ void InstallSettingsWindowBridge() {
     c.disableDesktopContext = st.disable_desktop_context;
     c.autostart = st.autostart;
     c.restoreOnExit = st.restore_on_exit;
+    c.taskbarShowRunningApps = st.taskbar_show_running_apps;
+    c.taskbarTray = st.taskbar_tray;
+    family_shell::ui::SetTaskbarTrayConfig(c.taskbarTray);
+    family_shell::ui::SetTaskbarShowRunningApps(c.taskbarShowRunningApps);
+    family_shell::ui::RefreshTaskStrip();
     // Defer shell apply: running applyFromConfig / ApplyShellUi inside the
     // settings modal button callback can re-enter Win32/MxUI and crash
     // (especially when writing HKCU Run for autostart).
@@ -1303,14 +1389,10 @@ void InstallSettingsWindowBridge() {
   };
   cb.on_add_shortcut = []() { AddShortcut(SettingsOrDialogOwner()); };
   cb.on_exit_app = []() {
-    // Confirmation still needs a modal choice (OK/Cancel).
-    if (AlertBox(SettingsOrDialogOwner(), L"确定退出 Family Shell？",
-                 MB_OKCANCEL | MB_ICONWARNING) == IDOK) {
-      family_shell::ui::CloseSettingsWindow();
-      family_shell::ui::CloseAppUsageWindow();
-      if (g_host && IsWindow(g_host)) {
-        PostMessageW(g_host, WM_CLOSE, 0, 0);
-      }
+    family_shell::ui::CloseSettingsWindow();
+    family_shell::ui::CloseAppUsageWindow();
+    if (g_host && IsWindow(g_host)) {
+      PostMessageW(g_host, WM_CLOSE, 0, 0);
     }
   };
   cb.on_closed = []() { g_settingsUnlocked = false; };
@@ -1333,30 +1415,75 @@ void ShowAppUsage(HWND owner) {
 
   family_shell::ui::AppUsageWindowCallbacks cb = {};
   cb.load = [](family_shell::UsageControlConfig* usage,
-               std::vector<family_shell::ShortcutEntry>* apps) {
+               std::vector<family_shell::ShortcutEntry>* apps,
+               std::vector<std::string>* fav_ids,
+               std::vector<std::string>* system_ids,
+               std::vector<std::string>* custom_ids) {
     if (!usage || !apps) {
       return;
     }
     *usage = g_service.config().usage;
     apps->clear();
-    const auto& visible = AppsVisibleList();
-    for (size_t i = 0; i < visible.size(); ++i) {
-      apps->push_back(visible[i]);
+    if (fav_ids) {
+      fav_ids->clear();
+    }
+    if (system_ids) {
+      system_ids->clear();
+    }
+    if (custom_ids) {
+      custom_ids->clear();
+    }
+
+    auto remember = [](std::vector<std::string>* ids, const std::wstring& path) {
+      if (!ids) {
+        return;
+      }
+      const std::string id = family_shell::NormalizeUsageAppId(path);
+      if (id.empty()) {
+        return;
+      }
+      for (size_t i = 0; i < ids->size(); ++i) {
+        if ((*ids)[i] == id) {
+          return;
+        }
+      }
+      ids->push_back(id);
+    };
+
+    auto append_unique = [apps](const family_shell::ShortcutEntry& sc) {
+      if (sc.path.empty()) {
+        return;
+      }
+      for (size_t j = 0; j < apps->size(); ++j) {
+        if (_wcsicmp((*apps)[j].path.c_str(), sc.path.c_str()) == 0) {
+          if ((*apps)[j].title.empty() && !sc.title.empty()) {
+            (*apps)[j].title = sc.title;
+          }
+          return;
+        }
+      }
+      apps->push_back(sc);
+    };
+
+    const auto& cfg = g_service.config();
+    for (size_t i = 0; i < cfg.favorites.size(); ++i) {
+      append_unique(cfg.favorites[i]);
+      remember(fav_ids, cfg.favorites[i].path);
+    }
+    for (size_t i = 0; i < cfg.customApps.size(); ++i) {
+      append_unique(cfg.customApps[i]);
+      remember(custom_ids, cfg.customApps[i].path);
+    }
+    for (size_t i = 0; i < cfg.shortcuts.size(); ++i) {
+      append_unique(cfg.shortcuts[i]);
+      remember(system_ids, cfg.shortcuts[i].path);
     }
     for (size_t i = 0; i < usage->catalog.size(); ++i) {
       family_shell::ShortcutEntry sc;
       sc.title = usage->catalog[i].title;
       sc.path = usage->catalog[i].path;
-      bool dup = false;
-      for (size_t j = 0; j < apps->size(); ++j) {
-        if (_wcsicmp((*apps)[j].path.c_str(), sc.path.c_str()) == 0) {
-          dup = true;
-          break;
-        }
-      }
-      if (!dup) {
-        apps->push_back(sc);
-      }
+      append_unique(sc);
+      remember(custom_ids, sc.path);
     }
   };
   cb.save = [](const family_shell::UsageControlConfig& usage) {
@@ -1534,7 +1661,7 @@ void SetupTray(HWND hwnd) {
   g_tray.uID = kTrayId;
   g_tray.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
   g_tray.uCallbackMessage = WM_TRAY;
-  g_tray.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
+  g_tray.hIcon = LoadAppIcon(GetSystemMetrics(SM_CXSMICON));
   wcscpy_s(g_tray.szTip, L"Family Shell");
   Shell_NotifyIconW(NIM_ADD, &g_tray);
 }
@@ -1577,6 +1704,7 @@ LRESULT CALLBACK HostProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     case WM_CREATE:
       SetTimer(hwnd, kTimerShellUi, 2000, nullptr);
       SetTimer(hwnd, kTimerUsage, 5000, nullptr);
+      WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION);
       family_shell::ui::SetUsageOverlayExtraHandler(
           [](const std::string& app_id, int minutes, const std::wstring& password) {
             return RequestUsageExtra(app_id, minutes, password);
@@ -1588,6 +1716,10 @@ LRESULT CALLBACK HostProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         ApplyShellUi();
       } else if (wParam == kTimerUsage) {
         TickUsageControl();
+      } else if (wParam == kTimerDisplaySync) {
+        KillTimer(hwnd, kTimerDisplaySync);
+        g_display_sync_scheduled = false;
+        RecoverShellUi(false);
       }
       return 0;
     case WM_APPLY_SHELL_UI:
@@ -1605,6 +1737,35 @@ LRESULT CALLBACK HostProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     case WM_APPLY_SETTINGS:
       ApplyAndSave();
       return 0;
+    case WM_UI_RESUME:
+      RecoverUiAfterWake();
+      return 0;
+    case WM_UI_DISPLAY_CHANGED:
+      family_shell::ui::NotifyDisplayTopologyChanging();
+      family_shell::ui::DismissShellPopupMenu();
+      family_shell::ui::HideVolumePopup();
+      family_shell::ui::HideCalendarPopup();
+      family_shell::ui::HideWindowSwitcher();
+      if (!g_display_sync_scheduled) {
+        g_display_sync_scheduled = true;
+        SetTimer(hwnd, kTimerDisplaySync, 500, nullptr);
+      }
+      return 0;
+    case WM_POWERBROADCAST:
+      if (wParam == PBT_APMRESUMEAUTOMATIC || wParam == PBT_APMRESUMESUSPEND) {
+        PostMessageW(hwnd, WM_UI_RESUME, 0, 0);
+        return TRUE;
+      }
+      break;
+    case WM_WTSSESSION_CHANGE:
+      if (wParam == WTS_SESSION_UNLOCK || wParam == WTS_CONSOLE_CONNECT) {
+        PostMessageW(hwnd, WM_UI_RESUME, 0, 0);
+      }
+      return 0;
+    case WM_DISPLAYCHANGE:
+      family_shell::ui::NotifyDisplayTopologyChanging();
+      PostMessageW(hwnd, WM_UI_DISPLAY_CHANGED, 0, 0);
+      return 0;
     case WM_APPS_SCAN_DONE:
       HandleAppsScanDone(static_cast<unsigned>(wParam),
                          reinterpret_cast<std::vector<family_shell::ShortcutEntry>*>(lParam));
@@ -1617,8 +1778,11 @@ LRESULT CALLBACK HostProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
       }
       return 0;
     case WM_DESTROY:
+      family_shell::ui::RestoreShowDesktopIfActive();
       KillTimer(hwnd, kTimerShellUi);
       KillTimer(hwnd, kTimerUsage);
+      KillTimer(hwnd, kTimerDisplaySync);
+      WTSUnRegisterSessionNotification(hwnd);
       family_shell::ui::StopUsageOverlayWatch();
       family_shell::ui::ClearUsageOverlays();
       RemoveTray();
@@ -1644,6 +1808,11 @@ LRESULT CALLBACK HostProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 
 
 int APIENTRY wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR, int) {
+  family_shell::ui::InstallCrashMinidumpHandler();
+  if (!family_shell::ui::AcquireAppSingleInstance()) {
+    return 0;
+  }
+  family_shell::ui::EnsureWatchdogCompanion();
   g_mainThreadId = GetCurrentThreadId();
   using SetDpiCtxFn = BOOL(WINAPI*)(DPI_AWARENESS_CONTEXT);
   auto pSetDpiCtx = reinterpret_cast<SetDpiCtxFn>(
@@ -1672,6 +1841,7 @@ int APIENTRY wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR, int) {
     WNDCLASSW hostWc = {};
     hostWc.lpfnWndProc = HostProc;
     hostWc.hInstance = hi;
+    hostWc.hIcon = LoadAppIcon(GetSystemMetrics(SM_CXICON));
     hostWc.lpszClassName = L"FamilyShellHost";
     RegisterClassW(&hostWc);
     HWND host = CreateWindowExW(0, L"FamilyShellHost", L"Family Shell Host", WS_OVERLAPPED, 0, 0, 0,
@@ -1696,5 +1866,6 @@ int APIENTRY wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR, int) {
     }
   }
   family_shell::ui::ShutdownMxUiRuntime();
+  family_shell::ui::ReleaseAppSingleInstance();
   return 0;
 }

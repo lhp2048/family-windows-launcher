@@ -12,6 +12,18 @@ struct ShortcutEntry {
   std::wstring path;
 };
 
+// Custom task strip tray items (system chips + right-side indicators).
+struct TaskbarTrayConfig {
+  bool showSettings = true;
+  bool showApps = true;
+  bool showWindows = true;
+  bool showDesktop = true;
+  bool showWifi = true;
+  bool showVolume = true;
+  bool showClock = true;
+  bool showBattery = true;
+};
+
 struct AppConfig {
   bool hideIcons = true;
   bool hideTaskbar = true;
@@ -28,6 +40,9 @@ struct AppConfig {
   std::vector<ShortcutEntry> favorites;
   // Apps pinned to the custom task strip (ordered). Independent of favorites.
   std::vector<ShortcutEntry> taskbarPins;
+  // When true (and taskbarMode == "custom"), show unpinned running apps on TaskStrip.
+  bool taskbarShowRunningApps = false;
+  TaskbarTrayConfig taskbarTray;
   // User-added apps shown on the "自定义" tab (ordered). Independent of shortcuts.
   std::vector<ShortcutEntry> customApps;
   UsageControlConfig usage;

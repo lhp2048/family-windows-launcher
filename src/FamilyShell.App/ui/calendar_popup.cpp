@@ -1,4 +1,5 @@
 #include "ui/calendar_popup.h"
+#include "ui/volume_popup.h"
 
 #include <algorithm>
 #include <cmath>
@@ -21,6 +22,7 @@ namespace ui {
 namespace {
 
 constexpr float kPad = 12.f;
+constexpr float kTextInset = 4.f;
 constexpr float kStripGap = 6.f;
 constexpr float kTitleH = 28.f;
 constexpr float kWeekH = 22.f;
@@ -194,8 +196,9 @@ class CalendarPanel : public mx::ui::UserControl {
     wchar_t title[64];
     swprintf_s(title, L"%d年%d月", view_y_, view_m_);
     canvas.DrawText(title,
-                    R(bounds_.x + kPad, bounds_.y + kPad, 160.f, kTitleH), th.text, 15.f,
-                    UiFace(), mx::TextHAlign::Left);
+                    R(bounds_.x + kPad + kTextInset, bounds_.y + kPad + kTextInset,
+                      160.f, kTitleH - kTextInset * 2.f),
+                    th.text, 15.f, UiFace(), mx::TextHAlign::Left);
 
     const mx::RectF prev = PrevBtnRect();
     const mx::RectF today = TodayBtnRect();
@@ -272,7 +275,8 @@ class CalendarPanel : public mx::ui::UserControl {
     swprintf_s(main_line, L"%d年%d月%d日  %s", sel_y_, sel_m_, sel_d_,
                WeekdayShort(swd));
     canvas.DrawText(main_line,
-                    R(bounds_.x + kPad, foot_y + 8.f, bounds_.w - kPad * 2.f, 16.f),
+                    R(bounds_.x + kPad + kTextInset, foot_y + 8.f + kTextInset,
+                      bounds_.w - kPad * 2.f - kTextInset * 2.f, 16.f),
                     th.text, 13.f, UiFace(), mx::TextHAlign::Left);
 
     std::wstring sub = L"农历";
@@ -283,7 +287,8 @@ class CalendarPanel : public mx::ui::UserControl {
       sub += term;
     }
     canvas.DrawText(sub,
-                    R(bounds_.x + kPad, foot_y + 26.f, bounds_.w - kPad * 2.f, 14.f),
+                    R(bounds_.x + kPad + kTextInset, foot_y + 26.f + kTextInset,
+                      bounds_.w - kPad * 2.f - kTextInset * 2.f, 14.f),
                     th.text_muted, 12.f, UiFace(), mx::TextHAlign::Left);
   }
 
@@ -366,8 +371,10 @@ class CalendarPanel : public mx::ui::UserControl {
     if (hot) {
       canvas.FillRect(r, th.surface_alt);
     }
+    const mx::RectF text_r =
+        R(r.x + kTextInset, r.y + kTextInset, r.w - kTextInset * 2.f, r.h - kTextInset * 2.f);
     const bool glyph = (label[0] == L'\xE76B' || label[0] == L'\xE76C');
-    canvas.DrawText(label, r, glyph ? th.text : th.accent, glyph ? 14.f : 12.f,
+    canvas.DrawText(label, text_r, glyph ? th.text : th.accent, glyph ? 14.f : 12.f,
                     glyph ? L"Segoe MDL2 Assets" : UiFace(), mx::TextHAlign::Center);
   }
 
@@ -556,6 +563,9 @@ class OpenCalendarTask : public Task {
     if (IsWindowSwitcherOpen()) {
       HideWindowSwitcher();
     }
+    if (IsVolumePopupOpen()) {
+      HideVolumePopup();
+    }
     EnsureWindow();
     if (!g_window || !g_window->hwnd()) {
       return;
@@ -593,10 +603,7 @@ void HideCalendarPopup() {
   }
   g_window.reset();
   g_panel = nullptr;
-  HWND strip = GetTaskStripHwnd();
-  if (strip) {
-    InvalidateRect(strip, nullptr, FALSE);
-  }
+  InvalidateAllTaskStrips();
 }
 
 bool IsCalendarPopupOpen() {

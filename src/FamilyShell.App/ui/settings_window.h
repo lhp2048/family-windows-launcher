@@ -1,5 +1,6 @@
 #pragma once
 
+#include "family_shell/config.h"
 #include "ui/app_toast.h"
 
 #include <string>
@@ -15,6 +16,8 @@ struct SettingsState {
   bool autostart;
   bool restore_on_exit;
   bool taskbar_custom;
+  bool taskbar_show_running_apps;
+  TaskbarTrayConfig taskbar_tray;
 };
 
 struct SettingsWindowCallbacks {

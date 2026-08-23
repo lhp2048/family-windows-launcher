@@ -4,6 +4,7 @@
 #include <memory>
 
 #include "mx/ui.h"
+#include "ui/display_sync.h"
 
 namespace family_shell {
 namespace ui {
@@ -56,7 +57,7 @@ std::unique_ptr<mx::ui::Button> MakeItem(const std::wstring& label,
 void ShowShellPopupMenu(HWND owner, POINT screen_pt,
                         std::vector<ShellPopupItem> items,
                         ShellPopupAlign align) {
-  if (!owner || items.empty()) {
+  if (!owner || items.empty() || IsDisplayTopologyUnstable()) {
     return;
   }
 

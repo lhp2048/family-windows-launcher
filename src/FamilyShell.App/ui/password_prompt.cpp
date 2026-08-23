@@ -5,6 +5,7 @@
 
 #include <commctrl.h>
 
+#include "ui/app_toast.h"
 #include "mx/ui.h"
 
 namespace family_shell {
@@ -86,11 +87,8 @@ void PresentPwdToast(mx::ui::Window* window, const std::wstring& msg) {
     return;
   }
   // MxUI overlay toast (same as gallery / settings).
-  auto toast = std::make_unique<mx::ui::Toast>();
-  toast->text(msg)
-      .variant(mx::ui::ToastVariant::Danger)
-      .duration_sec(2.2f)
-      .animate(true);
+  auto toast = MakeAppToast(msg, AppToastKind::Danger);
+  toast->animate(true);
   window->ShowToast(std::move(toast));
   window->Invalidate();
 }

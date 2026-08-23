@@ -1,6 +1,9 @@
 #include "family_shell/desktop_shell_service.h"
 
 #include <windows.h>
+#include <shlwapi.h>
+
+#pragma comment(lib, "Shlwapi.lib")
 
 namespace family_shell {
 namespace {
@@ -9,6 +12,19 @@ std::wstring CurrentExePath() {
   wchar_t buf[MAX_PATH] = {};
   GetModuleFileNameW(nullptr, buf, MAX_PATH);
   return buf;
+}
+
+std::wstring PreferredLaunchPath() {
+  wchar_t dir[MAX_PATH] = {};
+  GetModuleFileNameW(nullptr, dir, MAX_PATH);
+  PathRemoveFileSpecW(dir);
+  wchar_t watchdog[MAX_PATH] = {};
+  wcscpy_s(watchdog, dir);
+  PathAppendW(watchdog, L"FamilyShell.Watchdog.exe");
+  if (GetFileAttributesW(watchdog) != INVALID_FILE_ATTRIBUTES) {
+    return watchdog;
+  }
+  return CurrentExePath();
 }
 
 }  // namespace
@@ -74,7 +90,7 @@ bool DesktopShellService::applyFromConfig(std::wstring* error) {
   }
 
   std::wstring autoErr;
-  if (!autostart_.setEnabled(config_.autostart, CurrentExePath(), &autoErr)) {
+  if (!autostart_.setEnabled(config_.autostart, PreferredLaunchPath(), &autoErr)) {
     if (error) {
       *error = autoErr;
     }

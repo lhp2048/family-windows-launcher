@@ -1,7 +1,7 @@
 $ErrorActionPreference = "Stop"
 
 function Stop-FamilyShellProcesses {
-  $names = @("FamilyShell.App")
+  $names = @("FamilyShell.App", "FamilyShell.Watchdog")
   foreach ($name in $names) {
     $procs = Get-Process -Name $name -ErrorAction SilentlyContinue
     if (-not $procs) {
@@ -28,4 +28,7 @@ $sln = Join-Path $PSScriptRoot "..\src\FamilyShell.sln"
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 $exe = Join-Path $PSScriptRoot "..\src\build\x64\Debug\FamilyShell.App.exe"
-Write-Host "Build OK. Run: $exe"
+$watchdog = Join-Path $PSScriptRoot "..\src\build\x64\Debug\FamilyShell.Watchdog.exe"
+Write-Host "Build OK."
+Write-Host "  Watchdog: $watchdog"
+Write-Host "  App+WD:   $exe --watchdog"

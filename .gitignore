@@ -40,6 +40,9 @@ Desktop.ini
 *~
 *.swp
 
+# Pack / installer output
+dist/
+
 # Local smoke / temp
 **/lunar_smoke.*
 **/lunar_out.txt
