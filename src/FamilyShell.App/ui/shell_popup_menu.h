@@ -12,6 +12,7 @@ struct ShellPopupItem {
   std::wstring label;
   std::function<void()> on_click;
   bool separator = false;
+  bool enabled = true;
 };
 
 enum class ShellPopupAlign {

@@ -40,14 +40,18 @@ std::unique_ptr<mx::ui::Node> MakeSeparator() {
 }
 
 std::unique_ptr<mx::ui::Button> MakeItem(const std::wstring& label,
-                                        std::function<void()> on_click) {
+                                        std::function<void()> on_click, bool enabled) {
   auto* btn = new mx::ui::Button();
   btn->text(label)
       .font_size(13.f)
       .text_align(mx::TextHAlign::Left)
       .corner_radius(4.f)
-      .variant(mx::ui::ButtonVariant::Secondary)
-      .on_click(g_popup.WrapDismiss(std::move(on_click)));
+      .variant(mx::ui::ButtonVariant::Secondary);
+  if (enabled) {
+    btn->on_click(g_popup.WrapDismiss(std::move(on_click)));
+  } else {
+    btn->set_enabled(false);
+  }
   btn->fill_width().fixed_height(28.f);
   return std::unique_ptr<mx::ui::Button>(btn);
 }
@@ -76,7 +80,7 @@ void ShowShellPopupMenu(HWND owner, POINT screen_pt,
     if (item.label.empty()) {
       continue;
     }
-    root->AddChild(MakeItem(item.label, std::move(item.on_click)));
+    root->AddChild(MakeItem(item.label, std::move(item.on_click), item.enabled));
   }
 
   if (root->children().empty()) {

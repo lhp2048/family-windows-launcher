@@ -70,6 +70,7 @@ std::map<HWND, OverlayEntry> g_overlays;
 std::vector<std::string> g_blocked_ids;
 std::map<std::string, UsageBlockReason> g_reasons;
 UsageOverlayExtraHandler g_on_extra;
+UsageAppDisplayNameFn g_app_display_name = nullptr;
 std::string g_pinned_app_id;
 HWND g_watch_host = nullptr;
 HWINEVENTHOOK g_fg_hook = nullptr;
@@ -82,11 +83,12 @@ UsageBlockReason ReasonFor(const std::string& app_id) {
   return it->second;
 }
 
-void ReasonCopy(UsageBlockReason reason, std::wstring* title, std::wstring* tip,
-                std::wstring* status_hint) {
+void ReasonCopy(UsageBlockReason reason, const std::wstring& app_name,
+                std::wstring* title, std::wstring* tip, std::wstring* status_hint) {
+  const std::wstring who = app_name.empty() ? L"该应用" : app_name;
   if (reason == kUsageBlockOutsideWindow) {
     if (title) {
-      *title = L"使用受限：当前不在可用时段";
+      *title = L"「" + who + L"」当前不在可用时段";
     }
     if (tip) {
       *tip = L"申请临时开放（从现在起延长可用，当日有效）";
@@ -96,7 +98,7 @@ void ReasonCopy(UsageBlockReason reason, std::wstring* title, std::wstring* tip,
     }
   } else {
     if (title) {
-      *title = L"使用受限：今日可用时长已用完";
+      *title = L"「" + who + L"」今日可用时长已用完";
     }
     if (tip) {
       *tip = L"申请临时加时（增加今日额度，次日清零）";
@@ -105,6 +107,16 @@ void ReasonCopy(UsageBlockReason reason, std::wstring* title, std::wstring* tip,
       *status_hint = L"临时加时计入今日额度，次日清零";
     }
   }
+}
+
+std::wstring DisplayNameForAppId(const std::string& app_id) {
+  if (g_app_display_name) {
+    const std::wstring name = g_app_display_name(app_id);
+    if (!name.empty()) {
+      return name;
+    }
+  }
+  return app_id.empty() ? L"该应用" : L"该应用";
 }
 
 bool IsBlockedId(const std::string& id) {
@@ -245,7 +257,7 @@ void PlaceOver(HWND overlay, HWND target) {
 
 void SetStatusForApp(const std::string& app_id, const std::wstring& msg) {
   std::wstring hint;
-  ReasonCopy(ReasonFor(app_id), nullptr, nullptr, &hint);
+  ReasonCopy(ReasonFor(app_id), DisplayNameForAppId(app_id), nullptr, nullptr, &hint);
   for (auto& kv : g_overlays) {
     if (kv.second.app_id != app_id || !kv.second.status) {
       continue;
@@ -279,7 +291,7 @@ void ApplyReasonLabels(OverlayEntry* e) {
   std::wstring title;
   std::wstring tip;
   std::wstring hint;
-  ReasonCopy(ReasonFor(e->app_id), &title, &tip, &hint);
+  ReasonCopy(ReasonFor(e->app_id), DisplayNameForAppId(e->app_id), &title, &tip, &hint);
   if (e->title) {
     e->title->text(title);
   }
@@ -351,7 +363,7 @@ void EnsureOverlay(HWND target, const std::string& app_id) {
   std::wstring title_txt;
   std::wstring tip_txt;
   std::wstring hint_txt;
-  ReasonCopy(ReasonFor(app_id), &title_txt, &tip_txt, &hint_txt);
+  ReasonCopy(ReasonFor(app_id), DisplayNameForAppId(app_id), &title_txt, &tip_txt, &hint_txt);
 
   const mx::ColorF veil(0.08f, 0.09f, 0.12f, 0.55f);
   auto root = std::make_unique<mx::ui::Column>();
@@ -452,6 +464,12 @@ void CALLBACK ForegroundWinEvent(HWINEVENTHOOK /*hook*/, DWORD event, HWND /*hwn
 
 void SetUsageOverlayExtraHandler(UsageOverlayExtraHandler fn) {
   g_on_extra = std::move(fn);
+}
+
+void SetUsageAppDisplayNameQuery(UsageAppDisplayNameFn fn) { g_app_display_name = fn; }
+
+std::wstring UsageAppDisplayNameForId(const std::string& app_id) {
+  return DisplayNameForAppId(app_id);
 }
 
 void StartUsageOverlayWatch(HWND host) {

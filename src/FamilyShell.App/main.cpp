@@ -69,6 +69,9 @@ constexpr UINT WM_PIN_TOGGLE = WM_APP + 6;
 constexpr UINT WM_APPLY_SETTINGS = WM_APP + 7;
 constexpr UINT WM_UI_RESUME = WM_APP + 8;
 constexpr UINT WM_UI_DISPLAY_CHANGED = WM_APP + 9;
+constexpr UINT WM_TRAY_EXIT = WM_APP + 10;
+constexpr UINT WM_TRAY_APP_USAGE = WM_APP + 11;
+constexpr UINT WM_TRAY_RESTORE_DESKTOP = WM_APP + 12;
 constexpr UINT_PTR kTimerShellUi = 3;
 constexpr UINT_PTR kTimerUsage = 4;
 constexpr UINT_PTR kTimerDisplaySync = 5;
@@ -137,6 +140,8 @@ void RecoverShellUi(bool defer_wifi);
 void RecoverUiAfterWake();
 void ShowSettings(HWND owner);
 void ShowAppUsage(HWND owner);
+void ConfirmExitApp();
+void ConfirmRestoreDesktop();
 void TickUsageControl();
 std::wstring RequestUsageExtra(const std::string& app_id, int bonus_minutes,
                                const std::wstring& password);
@@ -155,6 +160,47 @@ bool LaunchPath(const std::wstring& path);
 HICON IconForPath(const std::wstring& path, int size);
 void TipToast(const wchar_t* text, family_shell::ui::AppToastKind kind);
 
+std::wstring AppDisplayLabel(const std::wstring& title, const std::wstring& path) {
+  if (!title.empty()) {
+    return title;
+  }
+  if (path.empty()) {
+    return L"该应用";
+  }
+  const size_t slash = path.find_last_of(L"\\/");
+  if (slash != std::wstring::npos && slash + 1 < path.size()) {
+    return path.substr(slash + 1);
+  }
+  return path;
+}
+
+std::wstring UsageAppDisplayNameQuery(const std::string& app_id) {
+  if (app_id.empty()) {
+    return L"该应用";
+  }
+  const auto& cfg = g_service.config();
+  auto match = [](const std::vector<family_shell::ShortcutEntry>& list,
+                  const std::string& id) -> std::wstring {
+    for (const auto& sc : list) {
+      if (family_shell::NormalizeUsageAppId(sc.path) == id && !sc.title.empty()) {
+        return sc.title;
+      }
+    }
+    return L"";
+  };
+  std::wstring name = match(cfg.favorites, app_id);
+  if (name.empty()) {
+    name = match(cfg.customApps, app_id);
+  }
+  if (name.empty()) {
+    name = match(cfg.shortcuts, app_id);
+  }
+  if (name.empty()) {
+    name = family_shell::UsageDisplayNameForAppId(cfg.usage, app_id);
+  }
+  return name.empty() ? L"该应用" : name;
+}
+
 bool UsageAllowsLaunch(const family_shell::ShortcutEntry& sc) {
   const std::string app_id = family_shell::NormalizeUsageAppId(sc.path);
   if (app_id.empty()) {
@@ -163,17 +209,23 @@ bool UsageAllowsLaunch(const family_shell::ShortcutEntry& sc) {
   const auto reason = family_shell::GetUsageBlockReason(
       g_service.config().usage, app_id, family_shell::LocalMinutesNow(),
       family_shell::LocalDayString());
+  const std::wstring who = AppDisplayLabel(sc.title, sc.path);
+  wchar_t buf[512] = {};
   if (reason == family_shell::kUsageBlockOutsideWindow) {
-    TipToast(L"该应用当前不在可用时段，可在蒙版上申请临时开放。",
-             family_shell::ui::AppToastKind::Danger);
+    swprintf_s(buf, L"「%s」当前不在可用时段，可在蒙版上申请临时开放。", who.c_str());
+    family_shell::ui::ShowAppToastScreenCenter(buf, family_shell::ui::AppToastKind::Danger);
     return false;
   }
   if (reason == family_shell::kUsageBlockQuotaExhausted) {
-    TipToast(L"该应用今日可用时长已用完，可在蒙版上申请临时加时。",
-             family_shell::ui::AppToastKind::Danger);
+    swprintf_s(buf, L"「%s」今日可用时长已用完，可在蒙版上申请临时加时。", who.c_str());
+    family_shell::ui::ShowAppToastScreenCenter(buf, family_shell::ui::AppToastKind::Danger);
     return false;
   }
   return true;
+}
+
+bool IsPathUsageBlockedQuery(const std::wstring& path) {
+  return family_shell::IsUsageBlockedForPath(g_service.config().usage, path);
 }
 
 void ColdLaunchWithOverlay(const family_shell::ShortcutEntry& sc, const RECT& anchor) {
@@ -1654,6 +1706,25 @@ void ShowSettings(HWND owner) {
   family_shell::ui::ShowSettingsWindow();
 }
 
+void ConfirmExitApp() {
+  if (!RequireAuth(DialogOwner(), L"退出程序")) {
+    return;
+  }
+  family_shell::ui::CloseSettingsWindow();
+  family_shell::ui::CloseAppUsageWindow();
+  if (g_host && IsWindow(g_host)) {
+    PostMessageW(g_host, WM_CLOSE, 0, 0);
+  }
+}
+
+void ConfirmRestoreDesktop() {
+  if (!RequireAuth(DialogOwner(), L"恢复系统桌面")) {
+    return;
+  }
+  std::wstring err;
+  g_service.restoreSystemDesktop(&err);
+}
+
 void SetupTray(HWND hwnd) {
   ZeroMemory(&g_tray, sizeof(g_tray));
   g_tray.cbSize = sizeof(g_tray);
@@ -1678,19 +1749,12 @@ void ShowTrayMenu(HWND hwnd) {
   GetCursorPos(&pt);
   std::vector<family_shell::ui::ShellPopupItem> items;
   items.push_back({L"打开应用入口", [hwnd] { PostMessageW(hwnd, WM_SHOW_APPS, 0, 0); }});
+  items.push_back({L"应用管控", [hwnd] { PostMessageW(hwnd, WM_TRAY_APP_USAGE, 0, 0); }});
   items.push_back({L"打开设置", [hwnd] { ShowSettings(hwnd); }});
   items.push_back({L"", {}, true});
-  items.push_back({L"恢复系统桌面", [hwnd] {
-                     if (RequireAuth(hwnd, L"恢复系统桌面")) {
-                       std::wstring err;
-                       g_service.restoreSystemDesktop(&err);
-                     }
-                   }});
-  items.push_back({L"退出程序", [hwnd] {
-                     if (RequireAuth(hwnd, L"退出程序")) {
-                       DestroyWindow(hwnd);
-                     }
-                   }});
+  items.push_back({L"恢复系统桌面",
+                   [hwnd] { PostMessageW(hwnd, WM_TRAY_RESTORE_DESKTOP, 0, 0); }});
+  items.push_back({L"退出程序", [hwnd] { PostMessageW(hwnd, WM_TRAY_EXIT, 0, 0); }});
   family_shell::ui::ShowShellPopupMenu(hwnd, pt, std::move(items),
                                        family_shell::ui::ShellPopupAlign::BottomLeft);
 }
@@ -1773,9 +1837,19 @@ LRESULT CALLBACK HostProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     case WM_TRAY:
       if (lParam == WM_RBUTTONUP || lParam == WM_CONTEXTMENU) {
         ShowTrayMenu(hwnd);
-      } else if (lParam == WM_LBUTTONDBLCLK) {
+      } else if (lParam == WM_LBUTTONUP || lParam == WM_LBUTTONDBLCLK ||
+                 lParam == NIN_SELECT || lParam == NIN_KEYSELECT) {
         PostMessageW(hwnd, WM_SHOW_APPS, 0, 0);
       }
+      return 0;
+    case WM_TRAY_EXIT:
+      ConfirmExitApp();
+      return 0;
+    case WM_TRAY_APP_USAGE:
+      ShowAppUsage(DialogOwner());
+      return 0;
+    case WM_TRAY_RESTORE_DESKTOP:
+      ConfirmRestoreDesktop();
       return 0;
     case WM_DESTROY:
       family_shell::ui::RestoreShowDesktopIfActive();
@@ -1837,6 +1911,8 @@ int APIENTRY wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR, int) {
     g_stripH = MeasureSystemTaskbarHeight();
     g_service.initialize(&err);
     EnsurePasswordSet();
+    family_shell::ui::SetUsagePathBlockedQuery(IsPathUsageBlockedQuery);
+    family_shell::ui::SetUsageAppDisplayNameQuery(UsageAppDisplayNameQuery);
 
     WNDCLASSW hostWc = {};
     hostWc.lpfnWndProc = HostProc;

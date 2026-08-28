@@ -29,6 +29,12 @@ bool IsShellUiHwnd(HWND hwnd);
 // Post WM_CLOSE to each window returned by EnumWindowsForAppPath.
 void CloseWindowsForAppPath(const std::wstring& path);
 
+// Live query from main (usage policy). Null = never blocked.
+using UsagePathBlockedFn = bool (*)(const std::wstring& path);
+void SetUsagePathBlockedQuery(UsagePathBlockedFn fn);
+bool IsPathUsageBlocked(const std::wstring& path);
+bool IsHwndUsageBlocked(HWND hwnd);
+
 struct AltTabAppGroup {
   std::string app_id;
   std::wstring path;

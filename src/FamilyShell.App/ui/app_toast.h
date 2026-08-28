@@ -24,5 +24,8 @@ std::unique_ptr<mx::ui::Toast> MakeAppToast(const std::wstring& text,
 // Non-modal tip. Prefers an open MxUI window; otherwise a short-lived host.
 void ShowAppToast(const std::wstring& text, AppToastKind kind = AppToastKind::Info);
 
+// Always on the current monitor work area, centered (e.g. usage-block tips).
+void ShowAppToastScreenCenter(const std::wstring& text, AppToastKind kind = AppToastKind::Info);
+
 }  // namespace ui
 }  // namespace family_shell

@@ -228,6 +228,35 @@ bool IsUsageBlocked(const UsageControlConfig& cfg, const std::string& app_id, in
   return GetUsageBlockReason(cfg, app_id, minutes_now, day) != kUsageBlockNone;
 }
 
+bool IsUsageBlockedForPath(const UsageControlConfig& cfg, const std::wstring& path) {
+  const std::string app_id = NormalizeUsageAppId(path);
+  if (app_id.empty()) {
+    return false;
+  }
+  return IsUsageBlocked(cfg, app_id, LocalMinutesNow(), LocalDayString());
+}
+
+std::wstring UsageDisplayNameForAppId(const UsageControlConfig& cfg,
+                                      const std::string& app_id) {
+  if (app_id.empty()) {
+    return L"该应用";
+  }
+  for (size_t i = 0; i < cfg.catalog.size(); ++i) {
+    if (NormalizeUsageAppId(cfg.catalog[i].path) == app_id && !cfg.catalog[i].title.empty()) {
+      return cfg.catalog[i].title;
+    }
+  }
+  const std::wstring path = WidenUtf8(app_id);
+  if (path.empty()) {
+    return L"该应用";
+  }
+  const size_t slash = path.find_last_of(L"\\/");
+  if (slash != std::wstring::npos && slash + 1 < path.size()) {
+    return path.substr(slash + 1);
+  }
+  return path;
+}
+
 void GrantUsageBonus(UsageControlConfig* cfg, const std::string& app_id, int bonus_minutes) {
   if (!cfg || app_id.empty() || bonus_minutes <= 0) {
     return;

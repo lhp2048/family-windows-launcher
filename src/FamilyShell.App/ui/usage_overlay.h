@@ -31,6 +31,10 @@ using UsageOverlayExtraHandler =
 
 void SetUsageOverlayExtraHandler(UsageOverlayExtraHandler fn);
 
+using UsageAppDisplayNameFn = std::wstring (*)(const std::string& app_id);
+void SetUsageAppDisplayNameQuery(UsageAppDisplayNameFn fn);
+std::wstring UsageAppDisplayNameForId(const std::string& app_id);
+
 void StartUsageOverlayWatch(HWND host);
 void StopUsageOverlayWatch();
 

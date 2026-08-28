@@ -26,6 +26,7 @@
 #include "ui/calendar_popup.h"
 #include "ui/settings_window.h"
 #include "ui/task_strip.h"
+#include "ui/usage_overlay.h"
 
 #pragma comment(lib, "dwmapi.lib")
 #pragma comment(lib, "propsys.lib")
@@ -86,6 +87,27 @@ std::wstring g_zoom_title;
 SwitcherPlacement g_switcher_placement = SwitcherPlacement::NearAnchor;
 RECT g_switcher_chip_screen = {};
 HWND g_switcher_strip_hwnd = nullptr;
+
+UsagePathBlockedFn g_usage_path_blocked = nullptr;
+
+std::wstring PathForPid(DWORD pid);
+std::string AppIdForWindow(HWND hwnd);
+
+bool PathUsageBlocked(const std::wstring& path) {
+  return g_usage_path_blocked && !path.empty() && g_usage_path_blocked(path);
+}
+
+bool HwndUsageBlocked(HWND hwnd) {
+  if (!hwnd || !IsWindow(hwnd)) {
+    return false;
+  }
+  DWORD pid = 0;
+  GetWindowThreadProcessId(hwnd, &pid);
+  if (!pid) {
+    return false;
+  }
+  return PathUsageBlocked(PathForPid(pid));
+}
 
 void HideZoomPreview();
 void ShowZoomPreview(HWND target, const std::wstring& title, const RECT& card_screen);
@@ -360,6 +382,17 @@ std::string AppIdForWindow(HWND hwnd) {
     return {};
   }
   return NormalizeUsageAppId(PathForPid(pid));
+}
+
+std::wstring LockedTooltipForHwnd(HWND hwnd) {
+  std::wstring who = L"该应用";
+  if (hwnd && IsWindow(hwnd)) {
+    const std::string id = AppIdForWindow(hwnd);
+    if (!id.empty()) {
+      who = UsageAppDisplayNameForId(id);
+    }
+  }
+  return L"「" + who + L"」已锁定";
 }
 
 bool WindowMatchesAppPath(HWND hwnd, const AppPathEnumCtx& c) {
@@ -809,9 +842,9 @@ void DrawMaximizeActionButton(mx::Canvas& canvas, const mx::RectF& btn, bool act
 }
 
 void DrawCloseActionButton(mx::Canvas& canvas, const mx::RectF& btn, bool action_hot,
-                           const mx::ui::ThemeTokens& th) {
+                           const mx::ui::ThemeTokens& th, bool enabled) {
   DrawActionChrome(canvas, btn, action_hot, th);
-  DrawCloseIcon(canvas, btn, th.text_muted);
+  DrawCloseIcon(canvas, btn, enabled ? th.text_muted : th.border);
 }
 
 constexpr UINT kTaskMgrSingletonMsg = 0x4D3;
@@ -941,7 +974,9 @@ void ToggleAppWindowFromTaskbarImpl(HWND hwnd) {
     return;
   }
   if (IsForegroundAppWindow(hwnd)) {
-    ShowWindow(hwnd, SW_MINIMIZE);
+    if (!HwndUsageBlocked(hwnd)) {
+      ShowWindow(hwnd, SW_MINIMIZE);
+    }
     return;
   }
   ActivateHwndImpl(hwnd);
@@ -1465,13 +1500,18 @@ class SwitcherPanel : public mx::ui::UserControl {
           card_hwnd && IsWindow(card_hwnd) && IsHwndTopmost(card_hwnd);
       const bool expanded =
           card_hwnd && IsWindow(card_hwnd) && IsHwndExpanded(card_hwnd);
-      const bool can_min = card_hwnd && CanMinimizeHwnd(card_hwnd);
-      const bool can_max = card_hwnd && CanToggleHwndExpand(card_hwnd);
+      const bool usage_locked =
+          card_hwnd && IsWindow(card_hwnd) && HwndUsageBlocked(card_hwnd);
+      const bool can_min =
+          card_hwnd && CanMinimizeHwnd(card_hwnd) && !usage_locked;
+      const bool can_max =
+          card_hwnd && CanToggleHwndExpand(card_hwnd) && !usage_locked;
+      const bool can_close = card_hwnd && !usage_locked;
 
       DrawPinActionButton(canvas, pin_btn, pin_hot, th, pinned);
       DrawMinimizeActionButton(canvas, min_btn, min_hot, th, can_min);
       DrawMaximizeActionButton(canvas, max_btn, max_hot, th, expanded, can_max);
-      DrawCloseActionButton(canvas, close_btn, close_hot, th);
+      DrawCloseActionButton(canvas, close_btn, close_hot, th, can_close);
     }
 
     canvas.PopAxisAlignedClip();
@@ -1518,16 +1558,30 @@ class SwitcherPanel : public mx::ui::UserControl {
         tooltip(L"置顶");
       }
     } else if (action == CardAction::Minimize) {
-      tooltip(L"最小化");
+      if (action_card >= 0 && action_card < static_cast<int>(entries_.size())) {
+        HWND h = entries_[static_cast<size_t>(action_card)].hwnd;
+        tooltip(h && HwndUsageBlocked(h) ? LockedTooltipForHwnd(h) : L"最小化");
+      } else {
+        tooltip(L"最小化");
+      }
     } else if (action == CardAction::Maximize) {
       if (action_card >= 0 && action_card < static_cast<int>(entries_.size())) {
         HWND h = entries_[static_cast<size_t>(action_card)].hwnd;
-        tooltip(h && IsWindow(h) && IsHwndExpanded(h) ? L"还原" : L"最大化");
+        if (h && HwndUsageBlocked(h)) {
+          tooltip(LockedTooltipForHwnd(h));
+        } else {
+          tooltip(h && IsWindow(h) && IsHwndExpanded(h) ? L"还原" : L"最大化");
+        }
       } else {
         tooltip(L"最大化");
       }
     } else if (action == CardAction::Close) {
-      tooltip(L"关闭窗口");
+      if (action_card >= 0 && action_card < static_cast<int>(entries_.size())) {
+        HWND h = entries_[static_cast<size_t>(action_card)].hwnd;
+        tooltip(h && HwndUsageBlocked(h) ? LockedTooltipForHwnd(h) : L"关闭窗口");
+      } else {
+        tooltip(L"关闭窗口");
+      }
     } else {
       tooltip(L"");
     }
@@ -1620,35 +1674,38 @@ class SwitcherPanel : public mx::ui::UserControl {
         pressed < static_cast<int>(entries_.size())) {
       HWND target = entries_[static_cast<size_t>(pressed)].hwnd;
       if (target && IsWindow(target)) {
+        const bool usage_locked = HwndUsageBlocked(target);
         if (pressed_action == CardAction::Pin) {
           SetHwndTopmost(target, !IsHwndTopmost(target));
           RefreshEntryCapture(static_cast<size_t>(pressed));
           ScheduleRestoreSwitcherFocus();
         } else if (pressed_action == CardAction::Minimize) {
-          if (CanMinimizeHwnd(target)) {
+          if (!usage_locked && CanMinimizeHwnd(target)) {
             ShowWindow(target, SW_MINIMIZE);
             RefreshEntryCapture(static_cast<size_t>(pressed));
             ScheduleRestoreSwitcherFocus();
           }
         } else if (pressed_action == CardAction::Maximize) {
-          if (CanToggleHwndExpand(target)) {
+          if (!usage_locked && CanToggleHwndExpand(target)) {
             ToggleHwndExpand(target);
             RefreshEntryCapture(static_cast<size_t>(pressed));
             ScheduleRestoreSwitcherFocus();
           }
         } else if (pressed_action == CardAction::Close) {
-          if (g_zoom_target == target) {
-            HideZoomPreview();
-          }
-          RequestCloseHwnd(target);
-          SuppressHwnd(target);
-          RemoveEntryByHwnd(target);
-          if (!filter_path_.empty() && entries_.empty()) {
-            ScheduleHideSwitcher();
-          } else {
-            ClampScroll();
-            if (host_window()) {
-              host_window()->Invalidate();
+          if (!usage_locked) {
+            if (g_zoom_target == target) {
+              HideZoomPreview();
+            }
+            RequestCloseHwnd(target);
+            SuppressHwnd(target);
+            RemoveEntryByHwnd(target);
+            if (!filter_path_.empty() && entries_.empty()) {
+              ScheduleHideSwitcher();
+            } else {
+              ClampScroll();
+              if (host_window()) {
+                host_window()->Invalidate();
+              }
             }
           }
         }
@@ -2267,6 +2324,12 @@ void ToggleAppWindowFromTaskbar(HWND hwnd) {
   ToggleAppWindowFromTaskbarImpl(hwnd);
 }
 
+void SetUsagePathBlockedQuery(UsagePathBlockedFn fn) { g_usage_path_blocked = fn; }
+
+bool IsPathUsageBlocked(const std::wstring& path) { return PathUsageBlocked(path); }
+
+bool IsHwndUsageBlocked(HWND hwnd) { return HwndUsageBlocked(hwnd); }
+
 std::vector<AltTabAppGroup> CollectAltTabAppGroups() {
   return CollectAltTabAppGroupsImpl();
 }
@@ -2287,6 +2350,9 @@ std::vector<HWND> EnumWindowsForAppPath(const std::wstring& path) {
 }
 
 void CloseWindowsForAppPath(const std::wstring& path) {
+  if (PathUsageBlocked(path)) {
+    return;
+  }
   if (IsExplorerExecutablePath(path)) {
     for (HWND hwnd : EnumExplorerFolderWindows()) {
       CloseExplorerFolderWindow(hwnd);

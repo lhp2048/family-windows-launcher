@@ -1310,6 +1310,7 @@ class TaskStripPanel : public mx::ui::Node {
     GetCursorPos(&pt);
     const RECT anchor = SlotScreenRect(slot);
     const bool has_windows = !entry.hwnds.empty();
+    const bool usage_locked = !entry.path.empty() && IsPathUsageBlocked(entry.path);
     std::vector<ShellPopupItem> items;
     if (entry.pinned && entry.pin_index >= 0) {
       const size_t index = static_cast<size_t>(entry.pin_index);
@@ -1318,15 +1319,21 @@ class TaskStripPanel : public mx::ui::Node {
                            g_callbacks.on_pin_activate(index, anchor);
                          }
                        }});
-      if (has_windows) {
-        const std::wstring path = entry.path;
-        items.push_back({L"关闭", [path] { CloseWindowsForAppPath(path); }});
-      }
       items.push_back({L"取消固定", [index] {
                          if (g_callbacks.on_pin_toggle) {
                            g_callbacks.on_pin_toggle(index);
                          }
                        }});
+      if (has_windows) {
+        const std::wstring path = entry.path;
+        ShellPopupItem close_item;
+        close_item.label = L"关闭";
+        close_item.enabled = !usage_locked;
+        if (!usage_locked) {
+          close_item.on_click = [path] { CloseWindowsForAppPath(path); };
+        }
+        items.push_back(std::move(close_item));
+      }
     } else {
       const std::wstring path = entry.path;
       const std::wstring title = entry.title;
@@ -1335,14 +1342,20 @@ class TaskStripPanel : public mx::ui::Node {
                            g_callbacks.on_running_app_activate(path, title, anchor);
                          }
                        }});
-      if (has_windows) {
-        items.push_back({L"关闭", [path] { CloseWindowsForAppPath(path); }});
-      }
       items.push_back({L"固定到任务栏", [path, title] {
                          if (g_callbacks.on_running_app_toggle_pin) {
                            g_callbacks.on_running_app_toggle_pin(path, title);
                          }
                        }});
+      if (has_windows) {
+        ShellPopupItem close_item;
+        close_item.label = L"关闭";
+        close_item.enabled = !usage_locked;
+        if (!usage_locked) {
+          close_item.on_click = [path] { CloseWindowsForAppPath(path); };
+        }
+        items.push_back(std::move(close_item));
+      }
     }
     ShowShellPopupMenu(hwnd, pt, std::move(items), ShellPopupAlign::BottomLeft);
   }

@@ -89,6 +89,13 @@ UsageBlockReason GetUsageBlockReason(const UsageControlConfig& cfg, const std::s
 bool IsUsageBlocked(const UsageControlConfig& cfg, const std::string& app_id,
                     int minutes_now, const std::string& day);
 
+// Resolve app id from path/lnk and test current local day/time.
+bool IsUsageBlockedForPath(const UsageControlConfig& cfg, const std::wstring& path);
+
+// Human-readable label for toasts/overlays (catalog title, else exe file name).
+std::wstring UsageDisplayNameForAppId(const UsageControlConfig& cfg,
+                                      const std::string& app_id);
+
 // Add to today's quota bonus (for "时长已用完").
 void GrantUsageBonus(UsageControlConfig* cfg, const std::string& app_id, int bonus_minutes);
 
