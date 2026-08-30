@@ -2,7 +2,7 @@
 ; Compiled by scripts\pack.ps1 (defines MyAppVersion / paths as needed)
 
 #ifndef MyAppVersion
-  #define MyAppVersion "26.8.22.1520"
+  #define MyAppVersion "26.829.0931"
 #endif
 #ifndef MyAppSource
   #define MyAppSource "..\dist\stage"

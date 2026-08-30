@@ -30,7 +30,7 @@
 | `dist/FamilyShell-Setup-<version>.exe` | 最终安装包（gitignore） |
 | `dist/FamilyShell-Portable-<version>.zip` | 绿色版：解压即用（含 `README.txt`；gitignore） |
 
-版本默认 **YY.M.D.HHmm**（如 `26.8.22.1520`，打包时自动生成）；可由 `pack.ps1 -Version ...` 覆盖；写入 Inno 的 `AppVersion` / 输出文件名。
+版本默认 **yy.Mdd.hhmm**（如 `26.829.0931`，与门户 zip / `REQ.txt` 一致，打包时自动生成）；可由 `pack.ps1 -Version ...` 覆盖；写入 Inno 的 `AppVersion` / 输出文件名。
 
 ## 打包流程（`pack.ps1`）
 

@@ -9,7 +9,10 @@ $ErrorActionPreference = "Stop"
 
 function Get-PackVersion {
   $now = Get-Date
-  return "{0}.{1}.{2}.{3}{4}" -f $now.ToString("yy"), $now.Month, $now.Day, $now.ToString("HH"), $now.ToString("mm")
+  $yy = $now.Year % 100
+  $mdd = "{0}{1:d2}" -f $now.Month, $now.Day
+  $hhmm = "{0:d2}{1:d2}" -f $now.Hour, $now.Minute
+  return "{0}.{1}.{2}" -f $yy, $mdd, $hhmm
 }
 
 function Stop-FamilyShellProcesses {
@@ -69,7 +72,7 @@ if ([string]::IsNullOrWhiteSpace($Version)) {
 Write-Host "Pack version: $Version"
 
 if ($Version -notmatch '^\d+(\.\d+){1,3}$') {
-  throw "Invalid -Version '$Version' (expected like 26.8.22.1520)"
+  throw "Invalid -Version '$Version' (expected like 26.829.0931)"
 }
 if ($SkipInstaller -and $SkipPortable) {
   throw "Nothing to pack: both -SkipInstaller and -SkipPortable were set."

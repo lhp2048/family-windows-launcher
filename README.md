@@ -49,8 +49,8 @@ Windows 桌面替代 / 启动台（自研任务条 + 应用面板 + 设置 + 应
 .\scripts\pack.cmd
 .\scripts\pack.cmd -SkipInstaller   # 只要绿色 zip
 .\scripts\pack.cmd -SkipPortable    # 只要安装包
-# 版本默认 YY.M.D.HHmm（如 26.8.22.1520）；可手动覆盖：
-.\scripts\pack.cmd -Version 26.8.22.1520
+# 版本默认 yy.Mdd.hhmm（如 26.829.0931，与门户 zip 一致）；可手动覆盖：
+.\scripts\pack.cmd -Version 26.829.0931
 
 # 或显式 Bypass
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\pack.ps1 -SkipInstaller
