@@ -221,6 +221,16 @@ void ParseUsageControl(const JsonValue& root, UsageControlConfig* out) {
       if (item.HasMember("usedMinutes") && item["usedMinutes"].IsInt()) {
         s.usedMinutes = item["usedMinutes"].GetInt();
       }
+      if (item.HasMember("processSeconds") && item["processSeconds"].IsInt()) {
+        s.processSeconds = item["processSeconds"].GetInt();
+      }
+      if (item.HasMember("foregroundSeconds") && item["foregroundSeconds"].IsInt()) {
+        s.foregroundSeconds = item["foregroundSeconds"].GetInt();
+      }
+      if (s.processSeconds <= 0 && s.foregroundSeconds <= 0 && s.usedMinutes > 0) {
+        s.processSeconds = s.usedMinutes * 60;
+        s.foregroundSeconds = s.usedMinutes * 60;
+      }
       if (item.HasMember("bonusMinutes") && item["bonusMinutes"].IsInt()) {
         s.bonusMinutes = item["bonusMinutes"].GetInt();
       }
@@ -328,6 +338,8 @@ JsonValue SerializeUsageControl(const UsageControlConfig& cfg, JsonAllocator& al
                   JsonValue(s.day.c_str(), static_cast<rapidjson::SizeType>(s.day.size()), alloc),
                   alloc);
     obj.AddMember("usedMinutes", s.usedMinutes, alloc);
+    obj.AddMember("processSeconds", s.processSeconds, alloc);
+    obj.AddMember("foregroundSeconds", s.foregroundSeconds, alloc);
     obj.AddMember("bonusMinutes", s.bonusMinutes, alloc);
     obj.AddMember("tempAccessUntilMinutes", s.tempAccessUntilMinutes, alloc);
     dayStats.PushBack(obj, alloc);

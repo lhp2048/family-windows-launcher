@@ -90,6 +90,25 @@ int wmain() {
     ++failed;
   }
 
+  st->usedMinutes = 0;
+  st->processSeconds = 3600;
+  st->foregroundSeconds = 0;
+  cfg.usage.policies[0].meterMode = "process";
+  if (!family_shell::IsUsageBlocked(cfg.usage, bind.appId, inside, day)) {
+    std::wcout << L"FAIL process meter should use processSeconds\n";
+    ++failed;
+  }
+  cfg.usage.policies[0].meterMode = "foreground";
+  if (family_shell::IsUsageBlocked(cfg.usage, bind.appId, inside, day)) {
+    std::wcout << L"FAIL foreground meter should ignore processSeconds\n";
+    ++failed;
+  }
+  st->foregroundSeconds = 3600;
+  if (!family_shell::IsUsageBlocked(cfg.usage, bind.appId, inside, day)) {
+    std::wcout << L"FAIL foreground meter should use foregroundSeconds\n";
+    ++failed;
+  }
+
   std::string json = family_shell::json_util::SerializeAppConfig(cfg);
   family_shell::AppConfig cfg2;
   if (!family_shell::json_util::ParseAppConfig(json, &cfg2, &err)) {

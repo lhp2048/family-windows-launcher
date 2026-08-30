@@ -267,13 +267,7 @@ bool PathInCatalog(const UsageControlConfig& usage, const std::wstring& path) {
 }
 
 int UsedMinutesToday(const UsageControlConfig& usage, const std::string& app_id) {
-  const std::string day = LocalDayString();
-  for (size_t i = 0; i < usage.dayStats.size(); ++i) {
-    if (usage.dayStats[i].appId == app_id && usage.dayStats[i].day == day) {
-      return usage.dayStats[i].usedMinutes;
-    }
-  }
-  return 0;
+  return UsageUsedMinutesToday(usage, app_id, LocalDayString());
 }
 
 std::set<std::string> IdSetFrom(const std::vector<std::string>* ids) {

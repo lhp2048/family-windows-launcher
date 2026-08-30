@@ -33,7 +33,7 @@
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
   <PropertyGroup>
-    <MxUIRoot>$([System.IO.Path]::GetFullPath('$(ProjectDir)..\..\3rd-party\MxUI\'))</MxUIRoot>
+    <MxUIRoot>$([System.IO.Path]::GetFullPath('$(ProjectDir)..\..\..\MxUI\'))</MxUIRoot>
     <FamilyShellSrcRoot>$([System.IO.Path]::GetFullPath('$(ProjectDir)..\'))</FamilyShellSrcRoot>
     <!-- Same root as Core so App links the freshly built FamilyShell.Core.lib. -->
     <OutDir>$(FamilyShellSrcRoot)build\$(Platform)\$(Configuration)\</OutDir>
@@ -104,6 +104,7 @@
     <ClCompile Include="ui\wifi_control.cpp" />
     <ClCompile Include="ui\app_usage_window.cpp" />
     <ClCompile Include="ui\launch_overlay.cpp" />
+    <ClCompile Include="ui\usage_meter.cpp" />
     <ClCompile Include="ui\usage_overlay.cpp" />
   </ItemGroup>
   <ItemGroup>

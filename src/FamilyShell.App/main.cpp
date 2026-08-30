@@ -1,4 +1,4 @@
-﻿#include <windows.h>
+#include <windows.h>
 #include <shellapi.h>
 #include <shlobj.h>
 #include <shobjidl.h>
@@ -22,7 +22,9 @@
 #include "ui/password_prompt.h"
 #include "ui/settings_window.h"
 #include "ui/shell_popup_menu.h"
+#include "mx/ui/notify_icon.h"
 #include "ui/app_usage_window.h"
+#include "ui/usage_meter.h"
 #include "ui/usage_overlay.h"
 #include "ui/launch_overlay.h"
 #include "ui/window_switcher.h"
@@ -75,6 +77,7 @@ constexpr UINT WM_TRAY_RESTORE_DESKTOP = WM_APP + 12;
 constexpr UINT_PTR kTimerShellUi = 3;
 constexpr UINT_PTR kTimerUsage = 4;
 constexpr UINT_PTR kTimerDisplaySync = 5;
+constexpr UINT_PTR kTimerUsageMeter = 6;
 constexpr int kTrayId = 1;
 constexpr int kAppsTabFav = 0;
 constexpr int kAppsTabSystem = 1;
@@ -118,7 +121,7 @@ HICON LoadAppIcon(int size) {
 
 
 family_shell::DesktopShellService g_service;
-NOTIFYICONDATAW g_tray = {};
+mx::ui::NotifyIcon g_notify;
 HWND g_host = nullptr;
 HWND g_apps = nullptr;
 HWND g_taskStrip = nullptr;
@@ -143,6 +146,7 @@ void ShowAppUsage(HWND owner);
 void ConfirmExitApp();
 void ConfirmRestoreDesktop();
 void TickUsageControl();
+void TickUsageMeter(int foreground_add_seconds);
 std::wstring RequestUsageExtra(const std::string& app_id, int bonus_minutes,
                                const std::wstring& password);
 void ClearIconCache();
@@ -1578,6 +1582,17 @@ std::wstring RequestUsageExtra(const std::string& app_id, int bonus_minutes,
   return L"";
 }
 
+void TickUsageMeter(int foreground_add_seconds) {
+  auto& usage = g_service.config().usage;
+  family_shell::CanonicalizeUsageAppIds(&usage);
+  if (usage.bindings.empty()) {
+    return;
+  }
+  if (family_shell::ui::CreditUsageMeters(&usage, foreground_add_seconds)) {
+    SaveConfig();
+  }
+}
+
 void TickUsageControl() {
   auto& usage = g_service.config().usage;
   family_shell::CanonicalizeUsageAppIds(&usage);
@@ -1590,7 +1605,6 @@ void TickUsageControl() {
   const int now_m = family_shell::LocalMinutesNow();
   bool dirty = false;
 
-  // Prune old day stats lightly.
   for (size_t i = 0; i < usage.dayStats.size();) {
     if (usage.dayStats[i].day != day) {
       usage.dayStats.erase(usage.dayStats.begin() + static_cast<std::ptrdiff_t>(i));
@@ -1600,87 +1614,7 @@ void TickUsageControl() {
     }
   }
 
-  static std::map<std::string, int> sec_acc;
-
-  HWND fg = GetForegroundWindow();
-  DWORD fg_pid = 0;
-  if (fg) {
-    GetWindowThreadProcessId(fg, &fg_pid);
-  }
-  std::wstring fg_path;
-  if (fg_pid) {
-    HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, fg_pid);
-    if (h) {
-      wchar_t buf[MAX_PATH] = {};
-      DWORD n = MAX_PATH;
-      if (QueryFullProcessImageNameW(h, 0, buf, &n)) {
-        fg_path = buf;
-      }
-      CloseHandle(h);
-    }
-  }
-  const std::string fg_id = family_shell::NormalizeUsageAppId(fg_path);
-
-  for (size_t i = 0; i < usage.bindings.size(); ++i) {
-    const family_shell::UsageBinding& b = usage.bindings[i];
-    if (!b.enabled) {
-      continue;
-    }
-    const family_shell::UsagePolicy* p = family_shell::FindUsagePolicy(usage, b.policyId);
-    if (!p) {
-      continue;
-    }
-    const std::string meter = family_shell::EffectiveMeterMode(usage, *p);
-    bool active = false;
-    if (meter == "process") {
-      // Cheap check: if any top-level window belongs to this exe.
-      struct Ctx {
-        std::string id;
-        bool hit = false;
-      } ctx = {b.appId, false};
-      EnumWindows(
-          [](HWND hwnd, LPARAM lp) -> BOOL {
-            auto* c = reinterpret_cast<Ctx*>(lp);
-            if (!IsWindowVisible(hwnd)) {
-              return TRUE;
-            }
-            DWORD pid = 0;
-            GetWindowThreadProcessId(hwnd, &pid);
-            HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
-            if (!h) {
-              return TRUE;
-            }
-            wchar_t buf[MAX_PATH] = {};
-            DWORD n = MAX_PATH;
-            if (QueryFullProcessImageNameW(h, 0, buf, &n)) {
-              if (family_shell::NormalizeUsageAppId(buf) == c->id) {
-                c->hit = true;
-                CloseHandle(h);
-                return FALSE;
-              }
-            }
-            CloseHandle(h);
-            return TRUE;
-          },
-          reinterpret_cast<LPARAM>(&ctx));
-      active = ctx.hit;
-    } else {
-      active = (fg_id == b.appId);
-    }
-    if (!active) {
-      continue;
-    }
-    sec_acc[b.appId] += 5;
-    while (sec_acc[b.appId] >= 60) {
-      sec_acc[b.appId] -= 60;
-      family_shell::UsageDayStat* st =
-          family_shell::FindOrCreateDayStat(&usage, b.appId, day);
-      if (st) {
-        st->usedMinutes += 1;
-        dirty = true;
-      }
-    }
-  }
+  family_shell::SyncUsageUsedMinutes(&usage, day);
 
   std::vector<std::string> blocked;
   std::map<std::string, family_shell::UsageBlockReason> reasons;
@@ -1726,19 +1660,12 @@ void ConfirmRestoreDesktop() {
 }
 
 void SetupTray(HWND hwnd) {
-  ZeroMemory(&g_tray, sizeof(g_tray));
-  g_tray.cbSize = sizeof(g_tray);
-  g_tray.hWnd = hwnd;
-  g_tray.uID = kTrayId;
-  g_tray.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
-  g_tray.uCallbackMessage = WM_TRAY;
-  g_tray.hIcon = LoadAppIcon(GetSystemMetrics(SM_CXSMICON));
-  wcscpy_s(g_tray.szTip, L"Family Shell");
-  Shell_NotifyIconW(NIM_ADD, &g_tray);
+  g_notify.icon(LoadAppIcon(GetSystemMetrics(SM_CXSMICON))).tip(L"Family Shell");
+  g_notify.Attach(hwnd, kTrayId, WM_TRAY);
 }
 
 void RemoveTray() {
-  Shell_NotifyIconW(NIM_DELETE, &g_tray);
+  g_notify.Remove();
 }
 
 void ShowTrayMenu(HWND hwnd) {
@@ -1768,6 +1695,8 @@ LRESULT CALLBACK HostProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     case WM_CREATE:
       SetTimer(hwnd, kTimerShellUi, 2000, nullptr);
       SetTimer(hwnd, kTimerUsage, 5000, nullptr);
+      SetTimer(hwnd, kTimerUsageMeter, 30000, nullptr);
+      TickUsageMeter(0);
       WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION);
       family_shell::ui::SetUsageOverlayExtraHandler(
           [](const std::string& app_id, int minutes, const std::wstring& password) {
@@ -1780,6 +1709,8 @@ LRESULT CALLBACK HostProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         ApplyShellUi();
       } else if (wParam == kTimerUsage) {
         TickUsageControl();
+      } else if (wParam == kTimerUsageMeter) {
+        TickUsageMeter(30);
       } else if (wParam == kTimerDisplaySync) {
         KillTimer(hwnd, kTimerDisplaySync);
         g_display_sync_scheduled = false;
@@ -1855,6 +1786,7 @@ LRESULT CALLBACK HostProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
       family_shell::ui::RestoreShowDesktopIfActive();
       KillTimer(hwnd, kTimerShellUi);
       KillTimer(hwnd, kTimerUsage);
+      KillTimer(hwnd, kTimerUsageMeter);
       KillTimer(hwnd, kTimerDisplaySync);
       WTSUnRegisterSessionNotification(hwnd);
       family_shell::ui::StopUsageOverlayWatch();

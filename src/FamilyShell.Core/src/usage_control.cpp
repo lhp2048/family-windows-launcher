@@ -190,6 +190,55 @@ int EffectiveDailyLimit(const UsagePolicy& policy, const UsageDayStat* stat) {
   return policy.dailyLimitMinutes + bonus;
 }
 
+const UsageDayStat* FindDayStat(const UsageControlConfig& cfg, const std::string& app_id,
+                                const std::string& day) {
+  for (size_t i = 0; i < cfg.dayStats.size(); ++i) {
+    if (cfg.dayStats[i].appId == app_id && cfg.dayStats[i].day == day) {
+      return &cfg.dayStats[i];
+    }
+  }
+  return nullptr;
+}
+
+int UsageUsedMinutesToday(const UsageControlConfig& cfg, const std::string& app_id,
+                          const std::string& day) {
+  const UsageBinding* b = FindUsageBinding(cfg, app_id);
+  const UsageDayStat* st = FindDayStat(cfg, app_id, day);
+  if (!st) {
+    return 0;
+  }
+  std::string meter = "foreground";
+  if (b) {
+    const UsagePolicy* p = FindUsagePolicy(cfg, b->policyId);
+    if (p) {
+      meter = EffectiveMeterMode(cfg, *p);
+    }
+  }
+  const int sec = (meter == "process") ? st->processSeconds : st->foregroundSeconds;
+  if (sec > 0) {
+    return sec / 60;
+  }
+  return st->usedMinutes;
+}
+
+void SyncUsageUsedMinutes(UsageControlConfig* cfg, const std::string& day) {
+  if (!cfg) {
+    return;
+  }
+  for (size_t i = 0; i < cfg->bindings.size(); ++i) {
+    UsageDayStat* st = nullptr;
+    for (size_t j = 0; j < cfg->dayStats.size(); ++j) {
+      if (cfg->dayStats[j].appId == cfg->bindings[i].appId && cfg->dayStats[j].day == day) {
+        st = &cfg->dayStats[j];
+        break;
+      }
+    }
+    if (st) {
+      st->usedMinutes = UsageUsedMinutesToday(*cfg, cfg->bindings[i].appId, day);
+    }
+  }
+}
+
 bool HasTempAccess(const UsageDayStat* st, int minutes_now) {
   return st && st->tempAccessUntilMinutes > minutes_now;
 }
@@ -204,19 +253,13 @@ UsageBlockReason GetUsageBlockReason(const UsageControlConfig& cfg, const std::s
   if (!p) {
     return kUsageBlockNone;
   }
-  const UsageDayStat* st = nullptr;
-  for (size_t i = 0; i < cfg.dayStats.size(); ++i) {
-    if (cfg.dayStats[i].appId == app_id && cfg.dayStats[i].day == day) {
-      st = &cfg.dayStats[i];
-      break;
-    }
-  }
+  const UsageDayStat* st = FindDayStat(cfg, app_id, day);
   const bool in_window =
       UsageInAnyWindow(minutes_now, p->windows) || HasTempAccess(st, minutes_now);
   if (!in_window) {
     return kUsageBlockOutsideWindow;
   }
-  const int used = st ? st->usedMinutes : 0;
+  const int used = UsageUsedMinutesToday(cfg, app_id, day);
   if (used >= EffectiveDailyLimit(*p, st)) {
     return kUsageBlockQuotaExhausted;
   }

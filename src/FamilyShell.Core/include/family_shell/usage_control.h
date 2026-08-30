@@ -33,6 +33,10 @@ struct UsageDayStat {
   // Local calendar day "YYYY-MM-DD".
   std::string day;
   int usedMinutes = 0;
+  // Wall-clock while the exe is alive (GetProcessTimes), seconds.
+  int processSeconds = 0;
+  // Visible covering windows (multi-monitor), seconds.
+  int foregroundSeconds = 0;
   // Extra daily quota minutes (resets with the day).
   int bonusMinutes = 0;
   // Temporary open past schedule: allow until this minute-of-day (exclusive end),
@@ -80,6 +84,13 @@ UsageDayStat* FindOrCreateDayStat(UsageControlConfig* cfg, const std::string& ap
 std::string EffectiveMeterMode(const UsageControlConfig& cfg, const UsagePolicy& policy);
 
 int EffectiveDailyLimit(const UsagePolicy& policy, const UsageDayStat* stat);
+
+// Minutes already used today for |app_id|, according to the binding's meter.
+// Prefers processSeconds / foregroundSeconds; falls back to usedMinutes.
+int UsageUsedMinutesToday(const UsageControlConfig& cfg, const std::string& app_id,
+                          const std::string& day);
+
+void SyncUsageUsedMinutes(UsageControlConfig* cfg, const std::string& day);
 
 // Primary block reason (outside window takes priority over quota).
 UsageBlockReason GetUsageBlockReason(const UsageControlConfig& cfg, const std::string& app_id,
